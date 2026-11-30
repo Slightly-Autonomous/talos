@@ -1,12 +1,12 @@
 {
- "checked": "2026-11-24",
+ "checked": "2026-11-30",
  "parts": {
   "C111738": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TPS2553DBVR-1",
    "package": "SOT-23-6",
-   "stock": 9493
+   "stock": 5878
   },
   "C112339": {
    "library": "extended",
@@ -20,301 +20,301 @@
    "manufacturer": "MDD(Microdiode Semiconductor)",
    "mpn": "SMAJ12A",
    "package": "DO-214AC(SMA)",
-   "stock": 62222
+   "stock": 61313
   },
   "C11702": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1001TCE",
    "package": "0402",
-   "stock": 28431670
+   "stock": 24645393
   },
   "C129895": {
    "library": "extended",
    "manufacturer": "Microchip Tech",
    "mpn": "24AA025E48T-I/OT",
    "package": "SOT-23-6",
-   "stock": 1281
+   "stock": 4112
   },
   "C130204": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TCA9535PWR",
    "package": "TSSOP-24",
-   "stock": 12242
+   "stock": 8033
   },
   "C15127": {
    "library": "basic",
    "manufacturer": "Alpha & Omega Semicon",
    "mpn": "AO3401A",
    "package": "SOT-23",
-   "stock": 1072633
+   "stock": 785357
   },
   "C1518762": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TPS63900DSKR",
    "package": "WSON-10-EP(2.5x2.5)",
-   "stock": 18305
+   "stock": 12286
   },
   "C15195": {
    "library": "basic",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL05B103KB5NNNC",
    "package": "0402",
-   "stock": 5906391
+   "stock": 3590101
   },
   "C1523": {
    "library": "basic",
    "manufacturer": "FH (Guangdong Fenghua Advanced Tech)",
    "mpn": "0402B102K500NT",
    "package": "0402",
-   "stock": 3809016
+   "stock": 3361438
   },
   "C1525": {
    "library": "basic",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL05B104KO5NNNC",
    "package": "0402",
-   "stock": 31620811
+   "stock": 26448933
   },
   "C15850": {
    "library": "basic",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL21A106KAYNNNE",
    "package": "0805",
-   "stock": 9187665
+   "stock": 9608695
   },
   "C17168": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF0000TCE",
    "package": "0402",
-   "stock": 13411667
+   "stock": 11426057
   },
   "C17477": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0805W8F0000T5E",
    "package": "0805",
-   "stock": 3817491
+   "stock": 3163727
   },
   "C1779": {
    "library": "basic",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL21A475KAQNNNE",
    "package": "0805",
-   "stock": 2621016
+   "stock": 2457510
   },
   "C189624": {
    "library": "extended",
    "manufacturer": "STMicroelectronics",
    "mpn": "LIS2DW12TR",
    "package": "LGA-12(2x2)",
-   "stock": 8560
+   "stock": 29728
   },
   "C201653": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TCA9546APWR",
    "package": "TSSOP-16",
-   "stock": 14926
+   "stock": 14669
   },
   "C221895": {
    "library": "extended",
    "manufacturer": "C&K",
    "mpn": "PTS810SJG250SMTRLFS",
    "package": "SMD-4P,4.2x3.2mm",
-   "stock": 11855
+   "stock": 9616
   },
   "C2286": {
    "library": "basic",
    "manufacturer": "Hubei KENTO Elec",
    "mpn": "KT-0603R",
    "package": "0603",
-   "stock": 8148299
+   "stock": 8240575
   },
   "C23654": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "SN74LVC1G125DBVR",
    "package": "SOT-23-5",
-   "stock": 194750
+   "stock": 171267
   },
   "C238122": {
    "library": "extended",
    "manufacturer": "Keystone",
    "mpn": "5001",
    "package": "-",
-   "stock": 715
+   "stock": 24
   },
   "C25076": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1000TCE",
    "package": "0402",
-   "stock": 9648151
+   "stock": 8782219
   },
   "C25104": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF3300TCE",
    "package": "0402",
-   "stock": 2003829
+   "stock": 1880126
   },
   "C25741": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1003TCE",
    "package": "0402",
-   "stock": 12218172
+   "stock": 10588381
   },
   "C25744": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1002TCE",
    "package": "0402",
-   "stock": 33702849
+   "stock": 29957834
   },
   "C25755": {
    "library": "extended",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1503TCE",
    "package": "0402",
-   "stock": 939933
+   "stock": 618076
   },
   "C25771": {
    "library": "extended",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF2702TCE",
    "package": "0402",
-   "stock": 438060
+   "stock": 347775
   },
   "C25792": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF4702TCE",
    "package": "0402",
-   "stock": 5178524
+   "stock": 4630297
   },
   "C25879": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF2201TCE",
    "package": "0402",
-   "stock": 2638139
+   "stock": 3834427
   },
   "C25887": {
    "library": "extended",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF3652TCE",
    "package": "0402",
-   "stock": 65654
+   "stock": 64127
   },
   "C25890": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF3301TCE",
    "package": "0402",
-   "stock": 1411440
+   "stock": 1266519
   },
   "C25900": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF4701TCE",
    "package": "0402",
-   "stock": 12548982
+   "stock": 11484073
   },
   "C25905": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF5101TCE",
    "package": "0402",
-   "stock": 5424260
+   "stock": 4843197
   },
   "C26083": {
    "library": "basic",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1004TCE",
    "package": "0402",
-   "stock": 3339686
+   "stock": 2932213
   },
   "C265101": {
    "library": "extended",
    "manufacturer": "JST",
    "mpn": "S3B-PH-SM4-TB(LF)(SN)",
    "package": "SMD,P=2mm,Surface Mount\uff0cRight Angle",
-   "stock": 19305
+   "stock": 13122
   },
   "C2681320": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TPS22917DBVR",
    "package": "SOT-23-6",
-   "stock": 8563
+   "stock": 26543
   },
   "C2682121": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "SN74AUP1G04DBVR",
    "package": "SOT-23-5",
-   "stock": 2731
+   "stock": 2641
   },
   "C27176": {
    "library": "extended",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF1622TCE",
    "package": "0402",
-   "stock": 63142
+   "stock": 50780
   },
   "C2887901": {
    "library": "extended",
    "manufacturer": "NEWOPTO",
    "mpn": "PIR223D-S0",
    "package": "TO-5",
-   "stock": 3085
+   "stock": 3037
   },
   "C2909890": {
    "library": "extended",
    "manufacturer": "Sensirion",
    "mpn": "SHT40-AD1B-R2",
    "package": "DFN-4-EP(1.5x1.5)",
-   "stock": 12174
+   "stock": 11502
   },
   "C2986030": {
    "library": "extended",
    "manufacturer": "Everlight Elec",
    "mpn": "19-217/G7C-AN1P2/6T",
    "package": "0603",
-   "stock": 1608056
+   "stock": 1564060
   },
   "C3020560": {
    "library": "extended",
    "manufacturer": "Global Connector Technology",
    "mpn": "USB4105-GF-A",
    "package": "SMD",
-   "stock": 3830
+   "stock": 2770
   },
   "C3029547": {
    "library": "extended",
    "manufacturer": "Keystone",
    "mpn": "2462",
    "package": "-",
-   "stock": 151
+   "stock": 133
   },
   "C318884": {
    "library": "basic",
    "manufacturer": "XKB Connection",
    "mpn": "TS-1187A-B-A-B",
    "package": "SMD-4P,5.1x5.1mm",
-   "stock": 665462
+   "stock": 576476
   },
   "C3235557": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TPS2116DRLR",
    "package": "SOT-583",
-   "stock": 56738
+   "stock": 51750
   },
   "C3678679": {
    "library": "extended",
@@ -328,35 +328,35 @@
    "manufacturer": "Texas Instruments",
    "mpn": "TMAG5273A1QDBVR",
    "package": "SOT-23-6",
-   "stock": 3241
+   "stock": 2871
   },
   "C41935525": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "TMAG5273B2QDBVR",
    "package": "SOT-23-6",
-   "stock": 429
+   "stock": 306
   },
   "C44639442": {
    "library": "extended",
    "manufacturer": "Texas Instruments",
    "mpn": "BQ25186DLHR",
    "package": "WSON-10",
-   "stock": 1698
+   "stock": 1350
   },
   "C45783": {
    "library": "basic",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL21A226MAQNNNE",
    "package": "0805",
-   "stock": 4603120
+   "stock": 4193352
   },
   "C474132": {
    "library": "extended",
    "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
    "mpn": "0402WGF4704TCE",
    "package": "0402",
-   "stock": 28151
+   "stock": 23535
   },
   "C47967030": {
    "library": "extended",
@@ -377,77 +377,77 @@
    "manufacturer": "Texas Instruments",
    "mpn": "TPS2121RUXR",
    "package": "VQFN-HR-12(2x2.5)",
-   "stock": 27261
+   "stock": 23405
   },
   "C492401": {
    "library": "extended",
    "manufacturer": "XFCN",
    "mpn": "PZ254V-11-02P",
    "package": "Plugin,P=2.54mm",
-   "stock": 892187
+   "stock": 830405
   },
   "C51118": {
    "library": "extended",
    "manufacturer": "Diodes Incorporated",
    "mpn": "AP2112K-3.3TRG1",
    "package": "SOT-25-5",
-   "stock": 15267
+   "stock": 36230
   },
   "C52923": {
    "library": "basic",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL05A105KA5NQNC",
    "package": "0402",
-   "stock": 12568540
+   "stock": 10510712
   },
   "C54582899": {
    "library": "extended",
    "manufacturer": "XYECONN",
    "mpn": "XY-S2B-PH-SM4-TB",
    "package": "SMD,P=2mm,Surface Mount\uff0cRight Angle",
-   "stock": 2275
+   "stock": 2089
   },
   "C576403": {
    "library": "extended",
    "manufacturer": "Murata Electronics",
    "mpn": "DFE252012F-2R2M=P2",
    "package": "1008",
-   "stock": 4307
+   "stock": 1653
   },
   "C626750": {
    "library": "extended",
    "manufacturer": "Microchip Tech",
    "mpn": "MCP2221AT-I/SL",
    "package": "SOIC-14",
-   "stock": 182
+   "stock": 168
   },
   "C7519": {
    "library": "extended",
    "manufacturer": "STMicroelectronics",
    "mpn": "USBLC6-2SC6",
    "package": "SOT-23-6L",
-   "stock": 43421
+   "stock": 37342
   },
   "C84255": {
    "library": "extended",
    "manufacturer": "Nexperia",
    "mpn": "PESD5V0L5UV,115",
    "package": "SOT-666",
-   "stock": 229
+   "stock": 224
   },
   "C8678": {
    "library": "basic",
    "manufacturer": "MDD(Microdiode Semiconductor)",
    "mpn": "SS34",
    "package": "SMA(DO-214AC)",
-   "stock": 2297401
+   "stock": 2100273
   },
   "C87994": {
    "library": "extended",
    "manufacturer": "Samsung Electro-Mechanics",
    "mpn": "CL21A225KAFNNNE",
    "package": "0805",
-   "stock": 13204
+   "stock": 12882
   }
  },
  "source": "https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList"
