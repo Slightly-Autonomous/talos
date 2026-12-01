@@ -141,8 +141,8 @@ the software work. The review found faults in today's hub and firmware that matt
   - `roundtrip.py`: the real firmware code, as a sleepy child in a second container, reports to the real
     `talos_hub` through faults. **100 of 100 faults passed:** all 202 door events were recorded once and in order,
     with no unplanned exits (Thread killed or stopped, radio process killed, hub killed, sensor's Thread
-    restarted; slowest recovery 39.8 s). These runs use a Debug `ot-daemon`. The Pi's Release build (`build_otd.sh`) has passed 5 faults; its 100-fault
-    and 100-restart runs are in progress. The sensor's `ot-daemon` is
+    restarted; slowest recovery 39.8 s). The Pi's Release `ot-daemon` (`build_otd.sh`) passed the same 100 faults (slowest 40.2 s) and 100 restarts
+    (slowest 18.1 s), as the Debug build did. **The stage 2 gate passed, in simulation.** The sensor's `ot-daemon` is
     an FTD build acting as a sleepy child; the real MTD firmware and a real radio need hardware.
   - **Outages of the hub's router (OTNS, `tools/otns/hub_outage.py`):** after 5, 30 and 70 minutes down, 15 of 15
     runs reconnected every sensor that had the firmware's settings. The slowest took 48, 78 and 66 s from the
@@ -166,9 +166,8 @@ the software work. The review found faults in today's hub and firmware that matt
     and survives the restart.
   - `hubctl`: bootstrap, deploy, rollback, status, logs and backup; `install.sh` sets up the Pi without replacing
     anything in `/etc/talos`. Backups are encrypted on the Pi. A 256 MiB reserve is released below 128 MiB free.
-  - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. Still to do: finish
-    the Release `ot-daemon` runs, and a real `age` round trip. The
-    stage 3 gate also needs these.
+  - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. The stage 3 gate
+    passed in simulation. Still to do: a backup and restore with the real `age` (so far a stand-in).
 
 ## Sensor updates: not implemented on real boards
 Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working

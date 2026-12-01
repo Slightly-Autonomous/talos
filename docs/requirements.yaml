@@ -405,7 +405,7 @@ requirements:
   - id: REQ-066
     statement: After any stop of the Thread service, the hub's network and fixed address come back without help, a different stored network is never overwritten, and alerts raised meanwhile are recorded exactly once, in order
     subsystem: deploy.hub_pi.thread
-    test: "deploy/hub-pi/thread/tests; tools/thread_sim/lifecycle.py (100 of 100 restarts, local) and roundtrip.py (100 of 100 faults, 202 door events, local), both with a Debug ot-daemon; Release build and real radio pending"
+    test: "deploy/hub-pi/thread/tests; tools/thread_sim/lifecycle.py (100 of 100 restarts, local) and roundtrip.py (100 of 100 faults, 202 door events, local), both with the Debug and the Pi's Release ot-daemon; real radio pending hardware"
     severity: critical
     status: implemented
   - id: REQ-067
