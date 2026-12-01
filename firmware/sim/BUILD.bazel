@@ -3,8 +3,12 @@ load("//bazel:copts.bzl", "TALOS_COPTS")
 
 cc_library(
     name = "sim",
-    srcs = ["virtual_board.cc"],
+    srcs = [
+        "boot_model.cc",
+        "virtual_board.cc",
+    ],
     hdrs = [
+        "boot_model.h",
         "sim_faults.h",
         "virtual_board.h",
     ],
@@ -30,6 +34,19 @@ cc_test(
     name = "node_test",
     size = "medium",  # long virtual time at 1 ms steps; > 60 s under UBSan on CI runners
     srcs = ["node_test.cc"],
+    copts = TALOS_COPTS,
+    deps = [
+        ":sim",
+        "//common/sha256",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Updates against the bootloader model, with the power cut at every step (ADR 0021 stage 1d).
+cc_test(
+    name = "ota_boot_test",
+    size = "medium",
+    srcs = ["ota_boot_test.cc"],
     copts = TALOS_COPTS,
     deps = [
         ":sim",

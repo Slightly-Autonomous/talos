@@ -59,8 +59,8 @@ the software work. The review found faults in today's hub and firmware that matt
      and no owner, device or signing keys. It can stage releases and run one fixed `apply` command.
      The Pi installs only a manifest the owner signed (`ssh-keygen -Y`, hardware-backed key) for a
      newer version. App bundles carry no units, hooks or updater.
-   - Nodes do not verify the hub's release signature, so once sensor OTA exists (it doesn't on real
-     boards, see Sensor updates), Pi root can serve them unsigned firmware. Secure
+   - Nodes do not verify the hub's release signature, so once sensor updates are turned on (real
+     boards refuse them, see Sensor updates), Pi root can serve them unsigned firmware. Secure
      Boot with a key Claude can't use is that boundary. Burning its eFuses is the owner's decision.
 8. **Access.** SSH with keys only, over the LAN, with a host key verified out of band. No port forwarding. The
    API stays on loopback (`ssh -L` from the Mac) until there is TLS or an owner-controlled VPN (ADR 0015).
@@ -171,17 +171,47 @@ the software work. The review found faults in today's hub and firmware that matt
     hub with the real `age` and restores it onto an empty setup, in a container (2026-11-30). A wrong key, a cut-off
     backup and a changed one are all refused. A restore on a Pi is stage 4 work.
 
-## Sensor updates: not implemented on real boards
-Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working
-flash, and REQ-004 said `verified_sim`, which hid that the ESP32-H2 `Flash` adapter is a stub (ADR 0013).
-- **Today:** a real board refuses every update. Nothing in the firmware sets the boot slot. A trial image has no
-  deadline, so it rolls back only if something reboots the board. One hub ACK (with the board's safe state
-  reached) confirms it, without proof that it can install another update.
-- **Rule:** no real board gets a wireless update until the real flash path passes tests on real boards.
-- **Proposed stage 1d, waiting for the owner's approval:** real flash and boot-slot switching; a version becomes
-  permanent only after it shows it can install another update; trial deadlines that survive a freeze;
-  fallback after repeated crashes; a never-overwritten recovery image if it fits; CI upgrade-chain and
-  bad-image tests; and a real-board test before each release. Stage 6 depends on it.
+## Sensor updates (stage 1d, approved 2026-11-30; not finished)
+Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator had working
+flash, and REQ-004 said `verified_sim`, which hid that the ESP32-H2 `Flash` adapter was a stub (ADR 0013).
+
+**Rule: real boards refuse every update** (`CONFIG_TALOS_OTA_ENABLED` is off, and CI checks it) until updates pass
+their tests on real boards. Only the boards those tests run on are built with it on.
+
+**Done (simulated and compiled; no real board has run it):**
+- **One frozen layout** (`partitions.csv`) for development and production, with its table at 0xF000. It reserves 32 KiB
+  for a trial's proof and 832 KiB for recovery. `check_flash.py` fails CI if the layout changes, or if an image leaves
+  less than 15 % of its slot free. It must not change once a board is provisioned.
+- **The bootloader decides, and the record follows.** `Ota::boot()` starts from the slot that is really running. The
+  old code could take an approved update for a rollback after a power cut, and its next update would then have
+  erased the running image. The record is saved before the bootloader is told. A failed trial's slot is made
+  unbootable: with no usable boot record, the bootloader starts a rejected image again, with no rollback.
+- **Trials** stay awake (a deep-sleep wake is a reset, which ended the trial by accident) and go back after 10 minutes.
+  A timer outside the main loop does the same a minute later. An image that dies before its first line is tried twice.
+- **Versions:** an image built as a different version than its offer is refused before it starts
+  (`TALOS_FW_VERSION`, a whole number, not git's description).
+- **Tests:** `firmware/sim/boot_model.h` models the bootloader from the ESP-IDF v5.5.6 source, where a boot record is
+  erased and then written. `ota_boot_test` cuts the power before every stored change of a good update and of a failed
+  trial, and again during the restart. Each time the node must run a whole image, know which one, and take the next update.
+
+**Recovery goes in a third OTA slot (`ota_2`), not a factory one.** ESP-IDF's anti-rollback doesn't support a factory
+app. Its source also says "only two ota_app", so three slots with anti-rollback **must be tested with emulated eFuses
+before any production board**. Of the slots, the bootloader tries `ota_2` last. A first recovery program (Thread, hub link and updater)
+is 536,608 bytes, or 589,824 bytes in the unsigned production build: it fits, with about 30 % of its slot free. It
+measures size only, and nothing installs it.
+- **It can't outlive a secure-version bump.** A bump locks out every image with a lower version, the
+  recovery image included. So never bump it until the recovery image has been replaced with one that has the new version
+  (a separate, owner-approved step). It must never carry a *higher* version either: if it were ever marked valid, it
+  would lock out every app for good (`BootModel.ARecoveryImageWithAHighSecureVersionCouldLockOutEveryApp`).
+
+**Still to do, before any real board takes an update:**
+1. A trial is approved only after it downloads a test file from the hub, writes it to `ota_proof` and reads it
+   back. **Today one hub ACK (with the board's safe state) is enough.**
+2. After approval, repeated crashes go back to the previous image, then to recovery. The hub keeps the soak and the rollout
+   order. A node never refuses a fix because it is "soaking": that could lock it out.
+3. The recovery program itself, with limits on its battery use, and the hub showing that the node isn't sensing.
+4. Tests across versions (N-1 to N to N+1, old and new hubs, saved data, bad images), and emulated eFuses.
+5. Tests on real boards, then a canary that updates twice, before a wider rollout (stage 6).
 
 ## Layout
 | Path | Holds |

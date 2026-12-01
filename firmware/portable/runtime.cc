@@ -438,6 +438,7 @@ void NodeRuntime::boot() {
   attach_acted_ms_ = kNever;
   ota_awake_until_ = 0;
   ota_nudge_at_ = kNever;
+  trial_retry_at_ = t0;
   ota_nudge_backoff_ms_ = kOtaNudgeMs;
   // Indicators: a wake keeps "joined" if the hub was answering before the sleep.
   hub_heard_ = warm && !outage_;
@@ -1065,9 +1066,9 @@ SleepPlan NodeRuntime::sleep_plan(bool console_active) const {
   in.console_active = console_active;
   const bool downloading =
       ota_.record().state == OtaState::kDownloading && p_.clock.now_ms() < ota_awake_until_;
-  in.busy = downlink_more_ || downloading || tamper_.pending() || button_.pending() ||
-            user_.pending() || lamp_test_active() || mount_rebaseline_at_ != kNever ||
-            mount_check_at_ != kNever || service_mode();
+  in.busy = downlink_more_ || downloading || on_trial() || ota_.reboot_wanted() ||
+            tamper_.pending() || button_.pending() || user_.pending() || lamp_test_active() ||
+            mount_rebaseline_at_ != kNever || mount_check_at_ != kNever || service_mode();
   in.now_ms = p_.clock.now_ms();
   in.next_wake_ms = next_wake_ms();
   return SleepPolicy::plan(in);
@@ -1387,6 +1388,16 @@ void NodeRuntime::update_power_mode(std::uint32_t mv) {
   admit_power();
 }
 
+// The verified image is handed to the bootloader only now, right before the reboot.
+void NodeRuntime::start_trial() {
+  flush_acks();
+  if (ota_.activate()) {
+    reboot_requested_ = true;
+  } else if (!ota_.reboot_wanted()) {
+    emit_ota_status(Priority::kP1State);  // refused: kFailed
+  }
+}
+
 void NodeRuntime::handle(const Downlink& d) {
   if (const auto* ack = std::get_if<Ack>(&d)) {
     queue_.ack(ack->boot_epoch, ack->seq);
@@ -1449,10 +1460,7 @@ void NodeRuntime::handle(const Downlink& d) {
       note_ota_progress(p_.clock.now_ms());
     }
     if (ota_.record().state != before) emit_ota_status(Priority::kP2Health);
-    if (ota_.reboot_wanted()) {
-      flush_acks();
-      reboot_requested_ = true;
-    }
+    if (ota_.reboot_wanted()) start_trial();
   } else if (std::holds_alternative<RebootRequest>(d)) {
     flush_acks();
     reboot_requested_ = true;
@@ -1684,6 +1692,13 @@ void NodeRuntime::step() {
     ota_nudge_at_ = now + ota_nudge_backoff_ms_;
   }
   ota_progress_ = false;
+  if (on_trial() && now - boot_ms_ >= kTrialMs) {
+    flush_acks();
+    reboot_requested_ = true;  // the bootloader goes back to the previous image
+  } else if (ota_.reboot_wanted() && !reboot_requested_ && now >= trial_retry_at_) {
+    trial_retry_at_ = now + kTrialRetryMs;
+    start_trial();
+  }
 
   supervise_wake_lines(now);
   service_expanders(now);
@@ -1805,6 +1820,8 @@ TimeMs NodeRuntime::next_wake_ms() const {
   }
   if (acks_dirty_ && acks_dirty_since_ + kAckFlushMs < next) next = acks_dirty_since_ + kAckFlushMs;
   if (ota_nudge_at_ != kNever) next = std::min({next, ota_nudge_at_, ota_awake_until_});
+  if (on_trial()) next = std::min(next, boot_ms_ + kTrialMs);
+  if (ota_.reboot_wanted()) next = std::min(next, trial_retry_at_);
   if (quarantined_) {
     for (std::uint8_t i = 0; i < kSlots; ++i) {
       if ((quarantined_ & (1u << i)) && quarantine_retry_at_[i] < next) {

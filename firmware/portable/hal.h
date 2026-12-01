@@ -153,15 +153,28 @@ class IFlash {
   virtual bool erase_block(std::uint8_t slot, std::uint32_t index) {
     return index == 0 && erase(slot);
   }
-  // The running image passed its health check: cancel the bootloader's
-  // rollback (ESP-IDF esp_ota_mark_app_valid_cancel_rollback). Boards without
-  // bootloader rollback have nothing to do.
-  virtual bool mark_running_valid() { return true; }
   virtual std::uint32_t slot_capacity() const = 0;
+  // None of these may touch the slot that is running.
   virtual bool erase(std::uint8_t slot) = 0;
   virtual bool write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
                      std::size_t n) = 0;
   virtual bool read(std::uint8_t slot, std::uint32_t offset, std::uint8_t* out, std::size_t n) = 0;
+
+  // The bootloader's side. All required: a default that looks like success
+  // would hide a missing implementation (ADR 0021 stage 1d).
+  // The slot this code really runs from, not what any record says.
+  virtual std::uint8_t running_slot() const = 0;
+  // The bootloader goes back to the previous slot at the next reset, unless
+  // mark_running_valid() succeeds first.
+  virtual bool running_on_trial() const = 0;
+  // The next reset starts `slot` on trial. Fails, changing nothing, if its
+  // image can't be started (hash, signature, secure version).
+  virtual bool select_slot(std::uint8_t slot) = 0;
+  // The running image passed its health check: cancel the rollback. True if
+  // there was nothing to cancel.
+  virtual bool mark_running_valid() = 0;
+  // The version built into the slot's image, or nothing if it can't be read.
+  virtual std::optional<std::uint32_t> image_version(std::uint8_t slot) const = 0;
 };
 
 // Uplink/downlink to the hub (Thread/CoAP in Phase 6, loopback in tests).

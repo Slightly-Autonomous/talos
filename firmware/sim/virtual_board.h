@@ -17,6 +17,7 @@
 #include "firmware/portable/board_io.h"
 #include "firmware/portable/hal.h"
 #include "firmware/portable/runtime.h"
+#include "firmware/sim/boot_model.h"
 
 namespace talos::fw::sim {
 
@@ -392,11 +393,43 @@ class Power final : public IPower {
 };
 
 // Atomic per-key store; fail_puts simulates power lost before the write lands.
+// Cuts the power between two changes to anything stored: NVS, the app slots, the
+// boot records and the eFuses. After the cut nothing more is stored, as on a
+// real board; the code may run on, but only a reset (Node::boot) follows. The portable
+// library has no exceptions, so a test can't throw its way out.
+class PowerSwitch {
+ public:
+  // Counts a change that is about to happen; false once the power is off.
+  bool change() {
+    if (off_) return false;
+    if (left_ && (*left_)-- == 0) {
+      off_ = true;
+      return false;
+    }
+    ++changes_;
+    return true;
+  }
+  // `n` more changes are stored, then the power goes.
+  void cut_after(std::uint32_t n) { left_ = n; }
+  void restore() {
+    off_ = false;
+    left_.reset();
+  }
+  bool off() const { return off_; }
+  std::uint32_t changes() const { return changes_; }
+
+ private:
+  std::optional<std::uint32_t> left_;
+  std::uint32_t changes_ = 0;
+  bool off_ = false;
+};
+
 class Store final : public IStore {
  public:
   std::optional<std::size_t> get(StoreKey key, std::uint8_t* buf, std::size_t cap) override;
   bool put(StoreKey key, const std::uint8_t* data, std::size_t n) override;
   int fail_puts = 0;
+  std::function<bool()> power = [] { return true; };  // see PowerSwitch
   std::uint32_t puts = 0;
   std::map<StoreKey, std::uint32_t> puts_by_key;
   // ESP-IDF erasing the working NVS partition (NO_FREE_PAGES / NEW_VERSION_FOUND):
@@ -411,7 +444,19 @@ class Flash final : public IFlash {
  public:
   explicit Flash(std::uint32_t capacity)
       : slots_{std::vector<std::uint8_t>(capacity, 0xFF),
-               std::vector<std::uint8_t>(capacity, 0xFF)} {}
+               std::vector<std::uint8_t>(capacity, 0xFF)} {
+    slots_[0][0] = 0xE9;  // as flashed at the factory: an image in ota_0 only
+    boot.loadable = [this](std::uint8_t slot) { return has_image(slot); };
+    (void)boot.reset();
+  }
+  // The bootloader and its records; Node::boot() resets through it.
+  BootModel boot;
+  bool has_image(std::uint8_t slot) const;
+  // What the images say they are (unset: can't be read).
+  std::array<std::optional<std::uint32_t>, 2> versions;
+  // This slot's image crashes (and so resets) before any of our code runs.
+  std::optional<std::uint8_t> dies_at_start;
+  std::uint32_t early_deaths = 0;
   std::uint32_t slot_capacity() const override {
     return static_cast<std::uint32_t>(slots_[0].size());
   }
@@ -419,13 +464,21 @@ class Flash final : public IFlash {
   bool write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
              std::size_t n) override;
   bool read(std::uint8_t slot, std::uint32_t offset, std::uint8_t* out, std::size_t n) override;
+  std::uint8_t running_slot() const override { return boot.running().value_or(0xFF); }
+  bool running_on_trial() const override { return boot.on_trial(); }
+  bool select_slot(std::uint8_t slot) override { return boot.select(slot); }
+  std::optional<std::uint32_t> image_version(std::uint8_t slot) const override {
+    return slot < versions.size() ? versions[slot] : std::nullopt;
+  }
   bool mark_running_valid() override {
+    if (fail_mark_valid || !boot.mark_valid()) return false;
     ++valid_marks;
-    return !fail_mark_valid;
+    return true;
   }
   std::uint32_t block_size() const override { return kBlock; }
   bool erase_block(std::uint8_t slot, std::uint32_t index) override;
-  std::uint32_t valid_marks = 0;  // bootloader told the running image is good
+  std::function<bool()> power = [] { return true; };  // see PowerSwitch
+  std::uint32_t valid_marks = 0;                      // bootloader told the running image is good
   bool fail_mark_valid = false;
   // NOR erase time: blocks the calling task (4 KiB sector erase, 45 ms typ).
   static constexpr std::uint32_t kBlock = 4096;
@@ -534,6 +587,9 @@ class Node {
   Adc adc;
   Store store;
   Flash flash;
+  // Off unless a test cuts it (cut_power_after).
+  PowerSwitch power_switch;
+  void cut_power_after(std::uint32_t changes) { power_switch.cut_after(changes); }
   Link link;
   Sleep sleep;
   BoardSupport board;

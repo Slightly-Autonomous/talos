@@ -34,7 +34,7 @@
 - The hub checks the image size and SHA-256 against the manifest, then verifies an **Ed25519** signature (libsodium) over a canonical message (`talos-firmware-release-v1`, board, revision, version, size, digest) against `firmware_signing_keys` in the hub config.
 - **Owners hold their own keys** (`talos_hub keygen`, `talos_hub sign-release`). No vendor key is baked in.
 - `POST /v1/firmware/campaigns` targets a device. The hub offers the release on the device's next contact, streams chunks from the device's reported offset, and tracks the campaign state: offered → downloading → pending_verify → done, or failed / rolled_back.
-- The device verifies the digest and runs the A/B trial-boot and rollback from ADR 0013. This works on virtual nodes only: the ESP32-H2 flash adapter is a stub that refuses offers (ADR 0021).
+- The device verifies the digest and runs the A/B trial-boot and rollback from ADR 0013. This works on virtual nodes only: real boards refuse every update until it has been tested on them (ADR 0021).
 
 ### Observability plane
 - `DeviceRegistry` keeps bounded, in-memory telemetry per device: last seen, battery, power mode, slot modules and faults, OTA state, running version, applied config, and the last 64 diagnostics. **It never writes to the journal.**

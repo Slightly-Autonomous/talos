@@ -61,8 +61,5 @@ CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y
 # production build can't lose it).
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
-# The Secure Boot v2 + flash encryption bootloader (plus its 4 KiB signature sector)
-# outgrows the 28 KiB below the default 0x8000 table offset: move the table to
-# 0xF000 (56 KiB for the bootloader) with its own partition layout.
-CONFIG_PARTITION_TABLE_OFFSET=0xF000
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_production.csv"
+# The partition table's place (0xF000, after this larger bootloader) and layout are
+# the same as in development: sdkconfig.defaults and partitions.csv.

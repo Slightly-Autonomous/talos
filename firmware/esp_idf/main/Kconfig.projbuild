@@ -14,4 +14,12 @@ config TALOS_BOARD_TL_SN_002
 
 endchoice
 
+config TALOS_OTA_ENABLED
+    bool "Accept wireless updates (bench boards only for now)"
+    default n
+    help
+        Off: the board refuses every update. Leave it off until wireless
+        updates have passed their tests on real boards (ADR 0021 stage 1d).
+        Turn it on only for the boards those tests run on.
+
 endmenu

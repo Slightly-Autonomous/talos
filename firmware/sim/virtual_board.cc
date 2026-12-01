@@ -406,20 +406,29 @@ bool Store::put(StoreKey key, const std::uint8_t* data, std::size_t n) {
     --fail_puts;
     return false;  // power lost before the write committed: old value stays
   }
+  if (!power()) return false;
   kv_[key] = std::vector<std::uint8_t>(data, data + n);
   return true;
 }
 
+bool Flash::has_image(std::uint8_t slot) const {
+  // A real image starts with a header; an erased one is all ones.
+  return slot <= 1 && std::any_of(slots_[slot].begin(), slots_[slot].begin() + 16,
+                                  [](std::uint8_t b) { return b != 0xFF; });
+}
+
 bool Flash::erase(std::uint8_t slot) {
-  if (slot > 1) return false;
+  if (slot > 1 || slot == running_slot()) return false;
   std::fill(slots_[slot].begin(), slots_[slot].end(), 0xFF);
   if (clock) clock->advance(erase_ms_per_block * (slots_[slot].size() / kBlock));
   return true;
 }
 
 bool Flash::erase_block(std::uint8_t slot, std::uint32_t index) {
-  if (slot > 1 || (static_cast<std::size_t>(index) + 1) * kBlock > slots_[slot].size())
+  if (slot > 1 || slot == running_slot() ||
+      (static_cast<std::size_t>(index) + 1) * kBlock > slots_[slot].size())
     return false;
+  if (!power()) return false;
   const auto first = slots_[slot].begin() + static_cast<std::ptrdiff_t>(index) * kBlock;
   std::fill(first, first + kBlock, 0xFF);
   if (clock) clock->advance(erase_ms_per_block);
@@ -428,7 +437,8 @@ bool Flash::erase_block(std::uint8_t slot, std::uint32_t index) {
 
 bool Flash::write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
                   std::size_t n) {
-  if (slot > 1 || offset + n > slots_[slot].size()) return false;
+  if (slot > 1 || slot == running_slot() || offset + n > slots_[slot].size()) return false;
+  if (!power()) return false;
   std::copy(data, data + n, slots_[slot].begin() + offset);
   return true;
 }
@@ -607,6 +617,7 @@ Node::Node(BoardSupport b, std::uint32_t flash_capacity, ILink* link_override)
           clock, gpio, i2c, select_power(), store, flash, link_override ? *link_override : link,
           board} {
   flash.clock = &clock;
+  flash.power = store.power = flash.boot.power = [this] { return power_switch.change(); };
 }
 
 IPower& Node::select_power() {
@@ -733,6 +744,14 @@ void Node::remove(std::uint8_t slot) {
 
 void Node::boot() {
   runtime_.reset();
+  // Every reset, a deep-sleep wake included, goes through the bootloader.
+  (void)flash.boot.reset();
+  // Bounded: an approved image that dies here would loop for ever.
+  for (int i = 0; i < 10 && flash.dies_at_start && flash.boot.running() == flash.dies_at_start;
+       ++i) {
+    ++flash.early_deaths;
+    (void)flash.boot.reset();
+  }
   if (rev_a_) board_io_.emplace(i2c, clock, adc, board);  // same storage: platform_ stays bound
   if (sn002_) board_io_.emplace(i2c, clock, adc, board, &gpio);
   runtime_.emplace(platform_, &watchdog, &sleep);

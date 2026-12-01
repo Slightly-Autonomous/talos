@@ -7,10 +7,18 @@
 //   ready_to_boot --reboot--> pending_verify (running new slot)
 //   pending_verify --health confirmed--> idle (new slot is active)
 //   pending_verify --reboot before confirm--> rolled_back (old slot)
-//   downloading --digest mismatch--> failed
+//   downloading --digest or version mismatch--> failed
 //
-// Signature verification of the release manifest is Phase 6; today the
-// image digest from the (to-be-signed) offer is checked.
+// The record can be behind the bootloader: power can go between the two. So
+// boot() starts from the slot that is REALLY running, and corrects the record
+// (ADR 0021 stage 1d). A record that was wrong about it could otherwise make
+// the next update erase the running image.
+//
+// A failed trial's slot is made unbootable. When no boot record is usable, the
+// bootloader tries every slot in turn, a rejected one included.
+//
+// The image digest comes from the hub's offer; the hub has checked the release's
+// signature. The node doesn't: with Secure Boot, the bootloader checks the image's own.
 #pragma once
 
 #include <array>
@@ -34,7 +42,9 @@ struct OtaRecord {
   OtaState state = OtaState::kIdle;
   std::uint8_t active_slot = 0;  // slot the bootloader runs when not trialing
   std::uint8_t target_slot = 1;  // slot being written / trialed
-  std::uint8_t reserved = 0;
+  // How often this image has been handed to the bootloader. (Was `reserved`, always 0: same
+  // layout.)
+  std::uint8_t trial_starts = 0;
   std::uint32_t active_version = 1;
   std::uint32_t target_version = 0;
   std::uint32_t size = 0;
@@ -55,12 +65,20 @@ class Ota {
   Ota(IClock& clock, IStore& store, IFlash& flash, IWatchdog* watchdog = nullptr)
       : clock_(clock), store_(store), flash_(flash), watchdog_(watchdog) {}
 
-  // Bootloader step: loads the record, decides which slot runs, persists.
+  // Power can go between recording a trial and telling the bootloader, so one
+  // unexplained return to the old image is retried. After this many, the
+  // trial failed: it never got as far as recording its own start.
+  static constexpr std::uint8_t kMaxTrialStarts = 2;
+
+  // Loads the record and makes it agree with the slot that is running.
   BootDecision boot();
   // Returns false (and changes nothing) if not acceptable right now.
   bool offer(const OtaOffer& offer, bool power_ok);
   // Accepts only the next expected offset; resumable after reset.
   bool chunk(const OtaChunk& chunk);
+  // Hands the verified image to the bootloader. Call right before rebooting;
+  // false: don't reboot, the state says why (kFailed).
+  bool activate();
   // The new image proved healthy (e.g. it reached the hub): make it active.
   bool confirm();
   // Download progress is persisted at most every kSaveEveryBytes (NVS wear: a
@@ -80,6 +98,8 @@ class Ota {
  private:
   bool save();
   bool verify_digest();
+  void adopt_running(std::uint8_t running);
+  void trial_failed();
   // Erases the blocks an image of `size` bytes needs, feeding the watchdog per block.
   bool erase_target(std::uint32_t size);
   void feed() {

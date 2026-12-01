@@ -18,7 +18,7 @@ A hardware release is a tagged git commit that contains or produces:
 2. Test rails, the four slot connectors (a loopback module per slot), the radio, the charge path, and current in sleep.
 3. Flash the **release image**. Write the unique device identity and claim secret through a controlled provisioning step.
 4. Print the QR label (non-secret id + claim data). Record per-serial test results.
-5. The unit ships **unclaimed**, ready to pair (ADR 0013/0014). It can't receive OTA yet: that isn't implemented on real hardware (ADR 0021).
+5. The unit ships **unclaimed**, ready to pair (ADR 0013/0014). It can't receive OTA yet: real boards refuse every update until it has been tested on them (ADR 0021).
 
 ## Vendor RFQ fields
 Quantity tiers, turnkey parts sourcing, functional test and fixture cost, programming service, per-serial test reports, lead time, alternates policy and box-build option. Quote JLCPCB, PCBWay and Seeed like-for-like (spec §46).

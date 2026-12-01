@@ -1,15 +1,29 @@
-# TL-SN-001 node partition table (ADR 0013 amendment 2026-11-20, red team RT-02/RT-06).
+# TL-SN-002's flash layout, for every build (ADR 0021 stage 1d). FROZEN once a board has been
+# provisioned: the bootloader and this table can't safely be changed over the air.
+# firmware/tools/check_flash.py, run in CI, fails if anything here changes.
+#
+# The table is at 0xF000: the Secure Boot v2 + flash encryption bootloader needs the space before
+# it. Development builds use the same offsets, so what the bench tests is what ships.
 #   nvs       working data (config, OTA record, pending alarms, slot power). 64 KiB
 #             (16 pages, 4x the stock table) for wear. Firmware may erase it when
 #             ESP-IDF requires (NO_FREE_PAGES / NEW_VERSION_FOUND).
 #   talos_id  boot epoch and device identity. Written once per real boot; firmware
 #             never erases it, so an erase of `nvs` can't reset the epoch the hub
 #             tracks or unprovision the node.
-#   ota_0/1   A/B app slots, 1.5 MiB each (4 MB flash).
-# Name,     Type, SubType, Offset,   Size
-nvs,        data, nvs,     0x9000,   0x10000
-otadata,    data, ota,     0x19000,  0x2000
-phy_init,   data, phy,     0x1b000,  0x1000
-talos_id,   data, nvs,     0x1c000,  0x4000
-ota_0,      app,  ota_0,   0x20000,  0x180000
-ota_1,      app,  ota_1,   0x1a0000, 0x180000
+#   ota_proof reserved: an update on trial must show here that it can download, write and
+#             check another one. `encrypted`, so it is written the way app slots are.
+#   ota_0/1   the two app slots updates use, 1.5 MiB each.
+#   ota_2     reserved for the recovery program, 832 KiB. Updates never choose it. It's an OTA slot,
+#             not a factory one: ESP-IDF's anti-rollback doesn't support a factory app. Of the
+#             slots, the bootloader tries it last.
+# With flash encryption on, the app slots, otadata and `encrypted` partitions are encrypted; NVS
+# has its own encryption (HMAC scheme, sdkconfig.production).
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x10000,  0x10000
+otadata,    data, ota,     0x20000,  0x2000
+phy_init,   data, phy,     0x22000,  0x1000
+talos_id,   data, nvs,     0x23000,  0x4000
+ota_proof,  data, 0x40,    0x27000,  0x8000,   encrypted
+ota_0,      app,  ota_0,   0x30000,  0x180000
+ota_1,      app,  ota_1,   0x1b0000, 0x180000
+ota_2,      app,  ota_2,   0x330000, 0xD0000

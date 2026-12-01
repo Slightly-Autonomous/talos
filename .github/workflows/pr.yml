@@ -57,6 +57,7 @@ jobs:
           (cd deploy/hub-pi/thread && python3 -m unittest discover -s tests -t . -v)
           (cd deploy/hub-pi/update && python3 -m unittest discover -s tests -t . -v)
           (cd deploy/hub-pi/system && python3 -m unittest discover -s tests -t . -v)
+          (cd firmware/tools && python3 -m unittest discover -s tests -t . -v)
           (cd tools/hubctl && python3 -m unittest discover -s tests -t . -v)
       - name: Upload scenario traces
         if: failure()
@@ -190,6 +191,17 @@ jobs:
           idf.py build
           ls -l build/*.bin
           grep -q '^CONFIG_OPENTHREAD_HEADER_CUSTOM=y' sdkconfig  # the 1-minute reattach cap
+          # Off until it has passed its tests on real boards (ADR 0021 stage 1d).
+          grep -q '^# CONFIG_TALOS_OTA_ENABLED is not set' sdkconfig
+          python3 ../tools/app_version.py build/talos_node.bin 1  # not git's description
+          echo "The bench build with updates on must compile too:"
+          printf 'CONFIG_TALOS_OTA_ENABLED=y\n' > /tmp/sdkconfig.ota
+          idf.py -B build_ota -D SDKCONFIG=build_ota/sdkconfig -D TALOS_FW_VERSION=2 \
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;/tmp/sdkconfig.ota" set-target esp32h2 build
+          grep -q '^CONFIG_TALOS_OTA_ENABLED=y' build_ota/sdkconfig
+          python3 ../tools/app_version.py build_ota/talos_node.bin 2
+          python3 ../tools/check_flash.py layout partitions.csv sdkconfig build_ota/sdkconfig
+          python3 ../tools/check_flash.py size app build/talos_node.bin build_ota/talos_node.bin
       - name: Measure the recovery program (ADR 0021 stage 1d; nothing installs it yet)
         shell: bash
         run: |
@@ -199,13 +211,14 @@ jobs:
           idf.py -B build -D SDKCONFIG=build/sdkconfig \
             -D SDKCONFIG_DEFAULTS="$node/sdkconfig.defaults;sdkconfig.recovery" set-target esp32h2 build
           idf.py -B build_production -D SDKCONFIG=build_production/sdkconfig \
-            -D SDKCONFIG_DEFAULTS="$node/sdkconfig.defaults;$node/sdkconfig.production;sdkconfig.recovery;sdkconfig.recovery_production" \
+            -D SDKCONFIG_DEFAULTS="$node/sdkconfig.defaults;$node/sdkconfig.production;sdkconfig.recovery" \
             set-target esp32h2 build
           for b in build build_production; do
             grep -q '^CONFIG_COMPILER_OPTIMIZATION_SIZE=y' "$b/sdkconfig"
             grep -q '^CONFIG_OPENTHREAD_HEADER_CUSTOM=y' "$b/sdkconfig"
-            echo "RECOVERY SIZE $b: $(stat -c %s "$b/talos_recovery.bin") bytes"
           done
+          python3 ../tools/check_flash.py layout ../esp_idf/partitions.csv build/sdkconfig build_production/sdkconfig
+          python3 ../tools/check_flash.py size recovery build/talos_recovery.bin build_production/talos_recovery.bin
           grep -q '^CONFIG_SECURE_BOOT=y' build_production/sdkconfig
       - name: Build the production security profile (compile only; unsigned, no key, burns nothing)
         shell: bash
@@ -215,6 +228,8 @@ jobs:
           idf.py -B build_production -D SDKCONFIG=build_production/sdkconfig \
             -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.production" set-target esp32h2 build
           ls -l build_production/*.bin build_production/bootloader/bootloader.bin
+          python3 ../tools/check_flash.py layout partitions.csv build_production/sdkconfig
+          python3 ../tools/check_flash.py size app build_production/talos_node.bin
           # Kconfig drops unknown or unmet options with a warning only: check each one took.
           cfg=build_production/sdkconfig
           for opt in CONFIG_SECURE_BOOT=y CONFIG_SECURE_BOOT_V2_ENABLED=y \
@@ -227,6 +242,7 @@ jobs:
                      CONFIG_OPENTHREAD_HEADER_CUSTOM=y; do
             grep -qix "$opt" "$cfg" || { echo "production profile lost $opt"; exit 1; }
           done
+          grep -q '^# CONFIG_TALOS_OTA_ENABLED is not set' "$cfg"
           for opt in CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES CONFIG_SECURE_BOOT_ALLOW_JTAG \
                      CONFIG_SECURE_BOOT_INSECURE CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT \
                      CONFIG_SECURE_INSECURE_ALLOW_DL_MODE; do

@@ -4,6 +4,8 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 # NVS and a separate never-erased NVS for the boot epoch and identity (partitions.csv).
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# One layout for development and production (partitions.csv says why).
+CONFIG_PARTITION_TABLE_OFFSET=0xF000
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # Portable firmware is exception- and RTTI-free.
 CONFIG_COMPILER_CXX_EXCEPTIONS=n

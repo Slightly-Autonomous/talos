@@ -1,9 +1,9 @@
-// ESP-IDF implementations of the portable HAL (skeleton). Clock, GPIO, I2C
-// and NVS are real; battery sensing, the OTA flash binding and the Thread
-// link land with hardware bring-up and Phase 6.
+// ESP-IDF implementations of the portable HAL. Compile-checked in CI;
+// PROVISIONAL until the bench has run them on a real board.
 #pragma once
 
 #include <array>
+#include <optional>
 
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_cali.h"
@@ -121,19 +121,28 @@ class Watchdog final : public IWatchdog {
   bool ok_ = false;
 };
 
-// Not wired to esp_ota_* yet: offers are refused, so OTA cannot half-apply.
-// mark_running_valid() is real: if the bootloader holds the running image in
-// ESP_OTA_IMG_PENDING_VERIFY, it is marked valid only when the runtime's
-// health check passes (NodeRuntime::handle -> Ota::confirm).
+// The app slots and the bootloader's records (ADR 0021 stage 1d). Slots 0 and 1
+// are ota_0 and ota_1. The running slot can't be erased or written.
+// PROVISIONAL: compile-checked in CI and modelled in firmware/sim/boot_model.h;
+// no real board has run it. Until the board tests in ADR 0021 pass, a board
+// refuses every update unless it was built with CONFIG_TALOS_OTA_ENABLED.
 class Flash final : public IFlash {
  public:
+  std::uint32_t block_size() const override { return kSector; }
+  std::uint32_t slot_capacity() const override;
+  bool erase_block(std::uint8_t slot, std::uint32_t index) override;
+  bool erase(std::uint8_t slot) override;
+  bool write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
+             std::size_t n) override;
+  bool read(std::uint8_t slot, std::uint32_t offset, std::uint8_t* out, std::size_t n) override;
+  std::uint8_t running_slot() const override;
+  bool running_on_trial() const override;
+  bool select_slot(std::uint8_t slot) override;
   bool mark_running_valid() override;
-  std::uint32_t slot_capacity() const override { return 0; }
-  bool erase(std::uint8_t) override { return false; }
-  bool write(std::uint8_t, std::uint32_t, const std::uint8_t*, std::size_t) override {
-    return false;
-  }
-  bool read(std::uint8_t, std::uint32_t, std::uint8_t*, std::size_t) override { return false; }
+  std::optional<std::uint32_t> image_version(std::uint8_t slot) const override;
+
+ private:
+  static constexpr std::uint32_t kSector = 4096;
 };
 
 }  // namespace talos::fw::esp

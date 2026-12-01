@@ -1,5 +1,6 @@
 // ESP32-H2 entry point: the same NodeRuntime the host tests and twin run.
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 
 #include "board_select.h"
@@ -20,6 +21,26 @@
 #include "thread_link.h"
 
 namespace {
+
+// A trial must end even if the main loop is stuck but still feeds the watchdog
+// (NodeRuntime::kTrialMs is the loop's own deadline; this one is later). Any reset
+// makes the bootloader go back. Not esp_restart(): its shutdown handlers could
+// wait for whatever is stuck.
+std::atomic<bool> g_on_trial{false};
+constexpr std::uint64_t kTrialBackstopUs = (talos::fw::NodeRuntime::kTrialMs + 60'000) * 1000;
+
+void arm_trial_backstop() {
+  g_on_trial = true;
+  esp_timer_create_args_t args = {};
+  args.callback = [](void*) {
+    if (g_on_trial) esp_system_abort("talos: the trial image was not confirmed in time");
+  };
+  args.name = "talos_trial";
+  static esp_timer_handle_t timer;
+  // Without its deadline the trial must not run: the reset goes back at once.
+  ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+  ESP_ERROR_CHECK(esp_timer_start_once(timer, kTrialBackstopUs));
+}
 
 // Diag replies and datagram frames go to stdout, which is the USB-serial-JTAG console.
 class ConsoleOut final : public talos::fw::IDiagOut, public talos::fw::ILineSink {
@@ -75,6 +96,8 @@ class LineReader {
 
 extern "C" void app_main(void) {
   using namespace talos::fw;
+  static esp::Flash flash;
+  if (flash.running_on_trial()) arm_trial_backstop();  // before anything that could hang
   usb_serial_jtag_driver_config_t usb_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
   usb_serial_jtag_driver_install(&usb_cfg);
   usb_serial_jtag_vfs_use_driver();
@@ -89,7 +112,6 @@ extern "C" void app_main(void) {
   // four slot power-ups at ~20 ms each, a full console line. PROVISIONAL.
   constexpr std::uint32_t kWatchdogTimeoutMs = 5'000;
   static esp::Watchdog watchdog(kWatchdogTimeoutMs);
-  static esp::Flash flash;
   static ConsoleOut console;
   static SerialDatagram serial_net(console);
   // CoAP over Thread once a dataset is provisioned (diag `thread`), else over the
@@ -164,6 +186,7 @@ extern "C" void app_main(void) {
       was_attached = attached;
     }
     runtime.step();
+    if (!runtime.on_trial()) g_on_trial = false;
     if (runtime.reboot_requested()) esp_restart();
     const TimeMs now = clock.now_ms();
     if (now >= next_log) {

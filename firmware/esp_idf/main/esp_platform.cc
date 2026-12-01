@@ -1,10 +1,14 @@
 #include "esp_platform.h"
 
+#include <algorithm>
+#include <cstring>
+
 #include "board_select.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
@@ -402,14 +406,112 @@ void Watchdog::feed() {
   if (ok_) esp_task_wdt_reset();
 }
 
-bool Flash::mark_running_valid() {
+namespace {
+
+const esp_partition_t* app_slot(std::uint8_t slot) {
+  if (slot > 1) return nullptr;
+  return esp_partition_find_first(
+      ESP_PARTITION_TYPE_APP,
+      static_cast<esp_partition_subtype_t>(ESP_PARTITION_SUBTYPE_APP_OTA_MIN + slot), nullptr);
+}
+
+// A slot that may be changed: never the running one.
+const esp_partition_t* idle_slot(std::uint8_t slot) {
+  const esp_partition_t* p = app_slot(slot);
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  return p && running && p->address != running->address ? p : nullptr;
+}
+
+bool fits(const esp_partition_t* p, std::uint32_t offset, std::size_t n) {
+  return p && offset <= p->size && n <= p->size - offset;
+}
+
+}  // namespace
+
+// 0 makes the updater refuse every offer.
+std::uint32_t Flash::slot_capacity() const {
+#ifndef CONFIG_TALOS_OTA_ENABLED
+  return 0;
+#else
+  const esp_partition_t* a = app_slot(0);
+  const esp_partition_t* b = app_slot(1);
+  return a && b ? std::min(a->size, b->size) : 0;
+#endif
+}
+
+bool Flash::erase_block(std::uint8_t slot, std::uint32_t index) {
+  const esp_partition_t* p = idle_slot(slot);
+  return p && index < p->size / kSector &&
+         esp_partition_erase_range(p, index * kSector, kSector) == ESP_OK;
+}
+
+bool Flash::erase(std::uint8_t slot) {
+  const esp_partition_t* p = idle_slot(slot);
+  return p && esp_partition_erase_range(p, 0, p->size) == ESP_OK;
+}
+
+bool Flash::write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
+                  std::size_t n) {
+  const esp_partition_t* p = idle_slot(slot);
+  if (!fits(p, offset, n)) return false;
+  // Flash encryption works on 16-byte blocks. Chunks are whole blocks, except
+  // possibly an image's last one: its end is padded with erased bytes.
+  constexpr std::size_t kBlock = 16;
+  const std::size_t whole = p->encrypted ? n - n % kBlock : n;
+  if (p->encrypted && offset % kBlock != 0) return false;
+  if (whole && esp_partition_write(p, offset, data, whole) != ESP_OK) return false;
+  if (whole == n) return true;
+  std::uint8_t tail[kBlock];
+  std::memset(tail, 0xFF, sizeof tail);
+  std::memcpy(tail, data + whole, n - whole);
+  return fits(p, offset + whole, sizeof tail) &&
+         esp_partition_write(p, offset + whole, tail, sizeof tail) == ESP_OK;
+}
+
+bool Flash::read(std::uint8_t slot, std::uint32_t offset, std::uint8_t* out, std::size_t n) {
+  const esp_partition_t* p = app_slot(slot);
+  return fits(p, offset, n) && esp_partition_read(p, offset, out, n) == ESP_OK;
+}
+
+// From the address this code runs at, not from otadata.
+std::uint8_t Flash::running_slot() const {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  return running ? static_cast<std::uint8_t>(running->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN)
+                 : 0xFF;
+}
+
+bool Flash::running_on_trial() const {
   esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
   const esp_partition_t* running = esp_ota_get_running_partition();
-  if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK) {
-    return true;  // factory image or no otadata: nothing for the bootloader to roll back
+  return running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+         state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+// Checks the whole image first (hash, signature, secure version).
+bool Flash::select_slot(std::uint8_t slot) {
+  const esp_partition_t* p = idle_slot(slot);
+  return p && esp_ota_set_boot_partition(p) == ESP_OK;
+}
+
+bool Flash::mark_running_valid() {
+  // With anti-rollback this also burns the image's secure version, for good.
+  return !running_on_trial() || esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
+}
+
+// PROJECT_VER, a whole number (CMakeLists.txt). An image built any other way
+// reads as 0, which no release uses, so the updater refuses it.
+std::optional<std::uint32_t> Flash::image_version(std::uint8_t slot) const {
+  const esp_partition_t* p = app_slot(slot);
+  esp_app_desc_t desc;
+  if (!p || esp_ota_get_partition_description(p, &desc) != ESP_OK) return std::nullopt;
+  std::uint64_t v = 0;
+  for (std::size_t i = 0; i < sizeof desc.version && desc.version[i] != 0; ++i) {
+    const char c = desc.version[i];
+    if (c < '0' || c > '9') return 0;
+    v = v * 10 + static_cast<std::uint64_t>(c - '0');
+    if (v > UINT32_MAX) return 0;
   }
-  if (state != ESP_OTA_IMG_PENDING_VERIFY) return true;
-  return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
+  return static_cast<std::uint32_t>(v);
 }
 
 }  // namespace talos::fw::esp

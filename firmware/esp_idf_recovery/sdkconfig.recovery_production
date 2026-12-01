@@ -1,2 +1,0 @@
-# The last layer of a production build: the production table, seen from this project.
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../esp_idf/partitions_production.csv"

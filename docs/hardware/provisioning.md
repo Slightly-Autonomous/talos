@@ -90,7 +90,7 @@ ESP-IDF v5.5 (the CI image is `espressif/idf:v5.5.6`). Paths are from `firmware/
        0xF000 build_production/partition_table/partition-table.bin \
        0x30000 build_production/talos_node-signed.bin
    ```
-   (Offsets from `partitions_production.csv`; check them against `build_production/flash_args`.)
+   (Offsets from `partitions.csv`; check them against `build_production/flash_args`.)
 
 6. **First boot burns the eFuses. IRREVERSIBLE.** On reset the bootloader verifies its own
    signature, burns the public-key digest and `SECURE_BOOT_EN`, generates (or uses) the flash

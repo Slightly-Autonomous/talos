@@ -22,27 +22,88 @@ BootDecision Ota::boot() {
   }
   saved_received_ = rec_.received;
   last_progress_ms_ = clock_.now_ms();
-  BootDecision d{rec_.active_slot, rec_.active_version, false};
+  const std::uint8_t running = flash_.running_slot();
+  const bool on_trial = flash_.running_on_trial();
+  BootDecision d;
   switch (rec_.state) {
     case OtaState::kReadyToBoot:
-      // Trial boot of the new image; it must confirm before the next reboot.
-      rec_.state = OtaState::kPendingVerify;
-      save();
-      d = {rec_.target_slot, rec_.target_version, false};
-      break;
     case OtaState::kPendingVerify:
-      // Rebooted without confirming: the trial failed. Stay on the old slot.
-      rec_.state = OtaState::kRolledBack;
-      save();
-      d.rolled_back = true;
+      if (running == rec_.target_slot && on_trial) {
+        // It must confirm before the next reset.
+        if (rec_.state != OtaState::kPendingVerify) {
+          rec_.state = OtaState::kPendingVerify;
+          (void)save();
+        }
+        break;
+      }
+      if (running == rec_.target_slot) {
+        // The bootloader already has it as approved (power went before
+        // confirm() could save), or it was flashed over USB.
+        rec_.state = OtaState::kIdle;
+        rec_.active_slot = rec_.target_slot;
+        rec_.active_version = rec_.target_version;
+        (void)save();
+      } else if (running != rec_.active_slot) {
+        adopt_running(running);
+      } else if (rec_.state == OtaState::kPendingVerify || rec_.trial_starts >= kMaxTrialStarts) {
+        trial_failed();
+        d.rolled_back = true;
+      }
+      // Else the trial never started: still ready, so the runtime activates it again.
       break;
-    case OtaState::kDownloading:
-      break;  // resume the download on the old image
     default:
+      if (running != rec_.active_slot) adopt_running(running);
       break;
   }
+  // The running image may have been replaced in its own slot (flashed over USB).
+  if (rec_.state != OtaState::kPendingVerify && rec_.state != OtaState::kDownloading) {
+    const auto built = flash_.image_version(running);
+    if (built && *built != 0 && *built != rec_.active_version) {
+      rec_.active_version = *built;
+      (void)save();
+    }
+  }
+  d.slot = running;
+  d.version = rec_.state == OtaState::kPendingVerify ? rec_.target_version : rec_.active_version;
   running_version_ = d.version;
   return d;
+}
+
+// The running slot isn't the one on record (flashed over USB, or the
+// bootloader couldn't start the other). Any update in progress may have been
+// for this very slot, so it is dropped.
+void Ota::adopt_running(std::uint8_t running) {
+  rec_ = OtaRecord{};
+  rec_.active_slot = running;
+  rec_.target_slot = static_cast<std::uint8_t>(running ^ 1u);
+  // Unknown: 0, so any offer counts as newer. Refusing them all could strand the node.
+  rec_.active_version = flash_.image_version(running).value_or(0);
+  (void)save();
+}
+
+void Ota::trial_failed() {
+  // Erased first: if power goes before the save, the next boot does both again.
+  // Best effort: the old image runs either way.
+  feed();
+  (void)flash_.erase_block(rec_.target_slot, 0);
+  feed();
+  rec_.state = OtaState::kRolledBack;
+  (void)save();
+}
+
+bool Ota::activate() {
+  if (rec_.state != OtaState::kReadyToBoot) return false;
+  ++rec_.trial_starts;
+  // Recorded first: a trial the record doesn't know about couldn't be confirmed.
+  if (!save()) {
+    --rec_.trial_starts;
+    return false;  // still ready: tried again later
+  }
+  feed();
+  if (flash_.select_slot(rec_.target_slot)) return true;
+  rec_.state = OtaState::kFailed;
+  (void)save();
+  return false;
 }
 
 bool Ota::erase_target(std::uint32_t size) {
@@ -77,12 +138,14 @@ bool Ota::offer(const OtaOffer& offer, bool power_ok) {
       offer.version <= rec_.active_version) {
     return false;  // empty, too large, or a downgrade
   }
-  rec_.target_slot = static_cast<std::uint8_t>(rec_.active_slot ^ 1u);
+  // The slot that isn't running, whatever the record says.
+  rec_.target_slot = static_cast<std::uint8_t>(flash_.running_slot() ^ 1u);
   if (!erase_target(offer.size)) return false;
   rec_.state = OtaState::kDownloading;
   rec_.target_version = offer.version;
   rec_.size = offer.size;
   rec_.received = 0;
+  rec_.trial_starts = 0;
   rec_.sha256 = offer.sha256;
   last_progress_ms_ = clock_.now_ms();
   return save();
@@ -98,7 +161,11 @@ bool Ota::verify_digest() {
     off += n;
     if (off % kFeedEveryBytes < n) feed();  // 1 MB of software SHA-256 takes a while
   }
-  return h.finish() == rec_.sha256;
+  if (h.finish() != rec_.sha256) return false;
+  // Built as a different version than the hub offered: the record would be
+  // wrong about what runs. Refused before it ever starts.
+  const auto built = flash_.image_version(rec_.target_slot);
+  return !built || *built == rec_.target_version;
 }
 
 bool Ota::chunk(const OtaChunk& c) {

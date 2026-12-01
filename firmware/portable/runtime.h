@@ -76,6 +76,13 @@ class NodeRuntime final : public IEventSink {
   static constexpr std::uint32_t kOtaNudgeMs = 5'000;
   static constexpr std::uint32_t kOtaNudgeMaxMs = 40'000;
   static constexpr std::uint32_t kOtaAwakeMs = 120'000;
+  // A trial image that isn't confirmed this long after it started reboots, so
+  // the bootloader goes back. It stays awake until then: waking from deep
+  // sleep is a reset, which would end the trial. main.cc also arms a timer
+  // outside the main loop, a little later. PROVISIONAL.
+  static constexpr TimeMs kTrialMs = 10u * 60u * 1000u;
+  // An image that couldn't be handed to the bootloader is tried again this often.
+  static constexpr TimeMs kTrialRetryMs = 60'000;
   // Total send budget (token bucket): bursts of kSendBurst, then one send per
   // kSendRefillMs on average, whatever the hub does. P0 bypasses it.
   static constexpr std::uint32_t kSendBurst = 60;
@@ -131,6 +138,8 @@ class NodeRuntime final : public IEventSink {
   const RuntimeConfig& config() const { return config_; }
   const OtaRecord& ota() const { return ota_.record(); }
   std::uint32_t running_version() const { return ota_.running_version(); }
+  // Running an update that isn't confirmed yet (see kTrialMs).
+  bool on_trial() const { return ota_.record().state == OtaState::kPendingVerify; }
   PowerMode power_mode() const { return mode_; }
   std::uint32_t dropped_events() const { return queue_.dropped(); }
   std::uint32_t expired_events() const { return queue_.expired(); }
@@ -293,8 +302,10 @@ class NodeRuntime final : public IEventSink {
   // abandoned one would keep the node awake until its cells are empty).
   TimeMs ota_awake_until_ = 0;
   TimeMs ota_nudge_at_ = kNever;
+  TimeMs trial_retry_at_ = 0;
   std::uint32_t ota_nudge_backoff_ms_ = kOtaNudgeMs;
   void note_ota_progress(TimeMs now);
+  void start_trial();
   bool board_ok_ = true;
   std::uint8_t quarantined_ = 0;
   std::uint8_t aon_on_ = 0;  // AON rails this runtime switched on
