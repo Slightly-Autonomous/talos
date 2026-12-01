@@ -48,6 +48,8 @@ cc_test(
     size = "medium",
     srcs = ["ota_boot_test.cc"],
     copts = TALOS_COPTS,
+    # The power-cut slices are most of the work, and each shard has its own time limit.
+    shard_count = 8,
     deps = [
         ":sim",
         "//common/sha256",

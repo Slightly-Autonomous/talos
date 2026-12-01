@@ -192,10 +192,17 @@ TEST(OtaBoot, AnUpdateSwitchesSlotsEachTime) {
 
 // Cuts the power before every stored change of an update (from v2 to v3, so
 // both slots and both boot records have been used), then again before each
-// change while the node restarts. It must always run a whole image, know
-// which one, and take the next update.
-void power_cuts_everywhere(bool hub_hears) {
+// change the restart makes, until a restart finishes uncut. It must always run
+// a whole image, know which one, and take the next update.
+//
+// Every cut is tested. The work is only split: each slice is a test of its own,
+// and Bazel runs them in parallel shards (BUILD.bazel). Not TEST_P: Debian's
+// GCC 14 crashes on it (ADR 0021).
+constexpr std::uint32_t kSlices = 8;
+
+void power_cuts_everywhere(bool hub_hears, std::uint32_t slice) {
   std::uint32_t total = 0;
+  bool restart_was_cut = false;
   const auto run = [&](std::optional<std::uint32_t> cut, std::uint32_t restart_cut) {
     Node n(default_board());
     n.boot();
@@ -213,6 +220,7 @@ void power_cuts_everywhere(bool hub_hears) {
     n.cut_power_after(restart_cut);
     n.boot();
     n.run_for(20);
+    restart_was_cut = n.power_switch.off();
     n.power_switch.restore();
     n.boot();
     n.run_for(20);
@@ -225,8 +233,10 @@ void power_cuts_everywhere(bool hub_hears) {
   };
   run(std::nullopt, 0);
   ASSERT_GT(total, 15u);
-  for (std::uint32_t cut = 0; cut <= total; ++cut) {
-    for (std::uint32_t restart_cut = 0; restart_cut < 8; ++restart_cut) {
+  for (std::uint32_t cut = slice; cut <= total; cut += kSlices) {
+    restart_was_cut = true;
+    for (std::uint32_t restart_cut = 0; restart_was_cut; ++restart_cut) {
+      ASSERT_LT(restart_cut, 100u) << "the restart never stops storing things";
       SCOPED_TRACE(testing::Message()
                    << "cut after " << cut << " of " << total << ", then after " << restart_cut);
       run(cut, restart_cut);
@@ -235,8 +245,30 @@ void power_cuts_everywhere(bool hub_hears) {
   }
 }
 
-TEST(OtaBoot, APowerCutAtAnyStepOfAGoodUpdateIsRecovered) { power_cuts_everywhere(true); }
-TEST(OtaBoot, APowerCutAtAnyStepOfAFailedTrialIsRecovered) { power_cuts_everywhere(false); }
+// All of one kind together: shards take tests in turn, so each gets one slow slice.
+#define TALOS_GOOD_UPDATE(n) \
+  TEST(OtaBoot, APowerCutAtAnyStepOfAGoodUpdateIsRecovered##n) { power_cuts_everywhere(true, n); }
+#define TALOS_FAILED_TRIAL(n) \
+  TEST(OtaBoot, APowerCutAtAnyStepOfAFailedTrialIsRecovered##n) { power_cuts_everywhere(false, n); }
+TALOS_GOOD_UPDATE(0)
+TALOS_GOOD_UPDATE(1)
+TALOS_GOOD_UPDATE(2)
+TALOS_GOOD_UPDATE(3)
+TALOS_GOOD_UPDATE(4)
+TALOS_GOOD_UPDATE(5)
+TALOS_GOOD_UPDATE(6)
+TALOS_GOOD_UPDATE(7)
+TALOS_FAILED_TRIAL(0)
+TALOS_FAILED_TRIAL(1)
+TALOS_FAILED_TRIAL(2)
+TALOS_FAILED_TRIAL(3)
+TALOS_FAILED_TRIAL(4)
+TALOS_FAILED_TRIAL(5)
+TALOS_FAILED_TRIAL(6)
+TALOS_FAILED_TRIAL(7)
+#undef TALOS_GOOD_UPDATE
+#undef TALOS_FAILED_TRIAL
+static_assert(kSlices == 8, "one test of each kind per slice, or cuts are skipped");
 
 // The bootloader approved v3, then the power went before the node recorded it.
 // Believing its record, it would report a rollback that never happened, and its
