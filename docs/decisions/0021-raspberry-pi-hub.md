@@ -156,8 +156,11 @@ the software work. The review found faults in today's hub and firmware that matt
   - Health lists `update_blockers` (`commands_active`, `sensor_update_active`). The updater refuses while there
     is one. The check comes just before the switch, so a command can still arrive in between; it is journaled
     and survives the restart.
-  - `hubctl`: deploy, rollback, status and logs. Still to do: setup, backup and restore, the reserve file, the
-    `ot-daemon` build for the Pi and the runbook. The stage 3 gate is open.
+  - `hubctl`: bootstrap, deploy, rollback, status, logs and backup; `install.sh` sets up the Pi without replacing
+    anything in `/etc/talos`. Backups are encrypted on the Pi. A 256 MiB reserve is released below 128 MiB free.
+  - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. Still to do: run the
+    Release `ot-daemon` through the simulation (the runs above use a Debug build), and a real `age` round trip. The
+    stage 3 gate is open until the 100-fault run and these pass.
 
 ## Sensor updates: not implemented on real boards
 Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working

@@ -1,0 +1,9 @@
+[Unit]
+Description=Talos: check the disk reserve every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

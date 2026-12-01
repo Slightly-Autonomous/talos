@@ -56,6 +56,7 @@ jobs:
           (cd firmware/vision_node && python3 -m unittest discover -s tests -t . -v)
           (cd deploy/hub-pi/thread && python3 -m unittest discover -s tests -t . -v)
           (cd deploy/hub-pi/update && python3 -m unittest discover -s tests -t . -v)
+          (cd deploy/hub-pi/system && python3 -m unittest discover -s tests -t . -v)
           (cd tools/hubctl && python3 -m unittest discover -s tests -t . -v)
       - name: Upload scenario traces
         if: failure()

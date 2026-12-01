@@ -29,6 +29,7 @@ need systemd/talos-update-resolve.service "WantedBy=multi-user.target"
 grep -q '^After=.*talos-update-resolve.service' systemd/talos-hub.service ||
   { echo "FAILED: the hub must start after talos-update-resolve" >&2; failed=1; }
 need systemd/talos-update@.service "ExecStopPost=/usr/bin/python3 -I /usr/local/lib/talos/talos_update.py resolve --restart-hub"
+need systemd/talos-reserve.timer "WantedBy=timers.target"
 # The firewall drops by default, and the radio reaches one port.
 [ "$(grep -c 'policy drop;' etc/nftables.conf)" = 2 ] ||
   { echo "FAILED: both chains must drop by default" >&2; failed=1; }
@@ -44,15 +45,32 @@ if [ "${1:-}" = --linux ]; then
   done
   # A template needs an instance name.
   units="$(mktemp -d)"
-  cp systemd/*.service "$units"
+  cp systemd/*.service systemd/*.timer "$units"
   mv "$units/talos-update@.service" "$units/talos-update@test.service"
-  out="$(systemd-analyze verify "$units"/*.service 2>&1)" || { echo "$out" >&2; failed=1; }
+  out="$(systemd-analyze verify "$units"/*.service "$units"/*.timer 2>&1)" || { echo "$out" >&2; failed=1; }
   # Warnings about our units (such as a misspelled setting) don't change the exit code.
-  if grep -E 'talos-[a-z@-]+\.service' <<<"$out"; then failed=1; fi
+  if grep -E 'talos-[a-z@-]+\.(service|timer)' <<<"$out"; then failed=1; fi
   # Loaded and removed in a network namespace of its own, twice: reloading must work too.
   sudo unshare --net sh -ec 'nft -f etc/nftables.conf; nft -f etc/nftables.conf; nft list table inet talos >/dev/null' ||
     { echo "FAILED: nftables refused the rules" >&2; failed=1; }
-  echo "systemd and nftables checks ran"
+  # The installer places everything, and a second run never touches what the owner wrote.
+  root="$(mktemp -d)"
+  sudo TALOS_DESTDIR="$root" ./install.sh >/dev/null
+  for file in talos_update.py talos_thread_up.py talos_reserve.py talos_backup.py; do
+    sudo test -f "$root/usr/local/lib/talos/$file" || { echo "FAILED: $file is missing" >&2; failed=1; }
+  done
+  sudo sh -c "echo mine > '$root/etc/talos/hub.yaml'"
+  sudo TALOS_DESTDIR="$root" ./install.sh >/dev/null
+  [ "$(sudo cat "$root/etc/talos/hub.yaml")" = mine ] ||
+    { echo "FAILED: the installer changed hub.yaml" >&2; failed=1; }
+  [ "$(sudo stat -c %a "$root/etc/talos/secrets" "$root/var/lib/talos-update" | tr '\n' ' ')" = "750 700 " ] ||
+    { echo "FAILED: a private folder is not private" >&2; failed=1; }
+  # Every program a unit runs is one the installer places, or a release.
+  for program in $(grep -hoE '/usr/local/lib/talos/[a-z_]+\.py' systemd/*.service | sort -u); do
+    sudo test -f "$root$program" || { echo "FAILED: nothing installs $program" >&2; failed=1; }
+  done
+  sudo rm -rf "$root"
+  echo "systemd, nftables and installer checks ran"
 fi
 [ "$failed" = 0 ] && echo "ok"
 exit "$failed"

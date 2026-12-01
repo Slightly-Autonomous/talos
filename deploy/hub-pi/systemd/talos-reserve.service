@@ -1,0 +1,15 @@
+[Unit]
+Description=Talos: keep disk space in reserve for alerts
+RequiresMountsFor=/var/lib/talos /var/lib/talos-reserve
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/talos/talos_reserve.py
+StateDirectory=talos-reserve
+StateDirectoryMode=0700
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

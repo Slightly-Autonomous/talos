@@ -5,6 +5,7 @@ import os
 import pathlib
 import stat
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -21,6 +22,8 @@ echo "$last" >> "$FAKE_DIR/commands"
 printf '%s\\n' "$@" > "$FAKE_DIR/options"
 case "$last" in
   *" stage "*) cat > "$FAKE_DIR/uploaded"; exit "${FAKE_STAGE:-0}";;
+  *talos_backup*) printf "$FAKE_BACKUP"; echo "why it failed" >&2; exit "${FAKE_BACKUP_EXIT:-0}";;
+  *install.sh*) cat > "$FAKE_DIR/uploaded"; exit "${FAKE_START:-0}";;
   *systemctl*) exit "${FAKE_START:-0}";;
   *) printf 'log \\033[2J line\\n';;
 esac
@@ -111,6 +114,33 @@ class HubctlTest(unittest.TestCase):
         options = (self.dir / "options").read_text()
         self.assertIn("StrictHostKeyChecking=yes", options)
         self.assertIn("BatchMode=yes", options)
+
+    def test_a_backup_is_whole_private_and_never_replaces_a_file(self):
+        target = self.dir / "hub.tar.age"
+        for backup, code, why in ((r"age-encryption.org/v1\npart", "1", "why it failed"),
+                                  (r"journal in plain text", "0", "not an encrypted"),
+                                  ("", "0", "not an encrypted")):
+            result, _, err = self.run_ctl("backup", str(target), FAKE_BACKUP=backup,
+                                          FAKE_BACKUP_EXIT=code)
+            self.assertEqual(result, 2)
+            self.assertIn(why, err)
+            self.assertEqual(list(self.dir.glob("hub.tar.age*")), [])
+        good = r"age-encryption.org/v1\nsecret \377"
+        self.assertEqual(self.run_ctl("backup", str(target), FAKE_BACKUP=good)[0], 0)
+        self.assertEqual(target.read_bytes(), b"age-encryption.org/v1\nsecret \xff")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        self.assertIn("exists", self.run_ctl("backup", str(target), FAKE_BACKUP="x")[2])
+        self.assertEqual(target.read_bytes(), b"age-encryption.org/v1\nsecret \xff")
+        self.assertEqual(list(self.dir.glob("*.partial")), [])
+
+    def test_bootstrap_sends_only_committed_deployment_files(self):
+        self.assertEqual(self.run_ctl("bootstrap")[0], 0)
+        with tarfile.open(self.dir / "uploaded") as tar:
+            names = tar.getnames()
+        self.assertIn("deploy/hub-pi/versions.lock", names)
+        self.assertTrue(all(n in ("deploy", "deploy/hub-pi") or n.startswith("deploy/hub-pi/")
+                            for n in names))
+        self.assertEqual(self.run_ctl("bootstrap", FAKE_START="1")[0], 1)
 
     def test_logs_cannot_control_the_terminal(self):
         code, out, _ = self.run_ctl("logs", "--lines", "999999")
