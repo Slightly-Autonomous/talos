@@ -85,10 +85,6 @@ def node_main() -> int:
                 daemon.kill(signal.SIGKILL)
                 wait_for("the sensor's ot-daemon", lambda: ready(lambda: ctl("state")))
                 join(ctl, dataset)
-            elif op == "wrong_path":
-                # Straight over the private network, not the radio.
-                with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
-                    s.sendto(b"x" * 20, (request["to"], 5683, 0, socket.if_nametoindex("eth0")))
             elif op == "info":
                 reply = {"ok": True, "state": ctl("state"), "unplanned": daemon.unplanned}
             else:  # a firmware command
@@ -231,13 +227,9 @@ def hub_main(faults: int) -> int:
 
     # Only the radio may reach the hub's device port.
     wrong, good = "talos_coap_wrong_interface_total", 'talos_coap_frames_total{outcome="ok"}'
-    out = subprocess.run(["ip", "-6", "-o", "addr", "show", "dev", "eth0", "scope", "link"],
-                         check=True, text=True, capture_output=True).stdout
-    link_local = re.search(r"inet6 (\S+)/", out)
-    if not link_local:
-        sys.exit("FAILED: eth0 has no IPv6 address to test with")
     before = hub.metric(wrong)
-    node("wrong_path", to=link_local[1])
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as outsider:
+        outsider.sendto(b"x" * 20, ("::1", 5683))  # arrives on loopback, not wpan0
     wait_for("a datagram from outside the radio to be dropped",
              lambda: hub.metric(wrong) > before, 10)
     print("a datagram that didn't come over the radio: dropped and counted")

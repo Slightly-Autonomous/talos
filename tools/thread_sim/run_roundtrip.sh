@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs roundtrip.py in two containers (build.sh and build_release.sh first):
 #   tools/thread_sim/run_roundtrip.sh deploy/hub-pi/build/out/<commit> [--faults 100]
-# It runs that build's exact talos_hub. The private network has no way out.
-# It carries only the simulated radio and the test's control channel.
+# It runs that build's exact talos_hub. The network carries only the simulated radio and the test's
+# control channel. Docker's --internal can't be used: its firewall drops the radio's multicast.
+# Instead the network has no NAT, and each container removes its default route before the test.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 release="$(cd "${1:?usage: run_roundtrip.sh <build output folder> [--faults N]}" && pwd)"
@@ -18,11 +19,13 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-docker network create --internal "$net" >/dev/null
+docker network create -o com.docker.network.bridge.enable_ip_masquerade=false "$net" >/dev/null
 args=(--init --network "$net" --cap-add NET_ADMIN --device /dev/net/tun
   --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0
   -e PYTHONDONTWRITEBYTECODE=1
   -v "$root/deploy/hub-pi/thread:/thread:ro" -v "$root/tools/thread_sim:/sim:ro"
   -v "$root/contracts/manifests/properties:/properties:ro" -v "$release:/build_out:ro")
-docker run -d --name "$node" "${args[@]}" talos-thread-sim python3 -u /sim/roundtrip.py node >/dev/null
-docker run --rm "${args[@]}" talos-thread-sim python3 -u /sim/roundtrip.py hub "$@"
+# shellcheck disable=SC2016
+test=(talos-thread-sim sh -ec 'ip route del default; exec python3 -u /sim/roundtrip.py "$@"' sh)
+docker run -d --name "$node" "${args[@]}" "${test[@]}" node >/dev/null
+docker run --rm "${args[@]}" "${test[@]}" hub "$@"
