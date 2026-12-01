@@ -59,3 +59,6 @@ hardware/vendor-docs/
 
 # Frigate config generated from deploy/frigate/cameras*.json
 deploy/frigate/config/
+
+# Pi hub release builds (deploy/hub-pi/build)
+deploy/hub-pi/build/out/

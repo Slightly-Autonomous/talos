@@ -97,6 +97,17 @@ cc_binary(
     deps = [":sim"],
 )
 
+# Driven by tools/thread_sim over a simulated Thread radio (ADR 0021).
+cc_binary(
+    name = "udp_node",
+    srcs = ["udp_node.cc"],
+    copts = TALOS_COPTS,
+    deps = [
+        ":sim",
+        ":udp_datagram",
+    ],
+)
+
 cc_test(
     name = "serial_link_test",
     size = "small",

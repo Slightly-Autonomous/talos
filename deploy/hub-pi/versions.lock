@@ -16,3 +16,8 @@ OT_DAEMON_COMMIT=43cc05a9bcf780bd758bad53d897e2d88cf8cb75
 # Pi OS, and the image the hub and ot-daemon are built in (multi-arch index digest, 2026-11-30).
 PI_OS_RELEASE=trixie
 BUILD_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+# Bazelisk starts the Bazel named in .bazelversion. SHA-256 of the release files.
+BAZELISK_VERSION=v1.27.0
+BAZELISK_SHA256_ARM64=bb608519a440d45d10304eb684a73a2b6bb7699c5b0e5434361661b25f113a5d
+BAZELISK_SHA256_AMD64=e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
