@@ -17,6 +17,7 @@
 
 #include "codec/yaml_loader.h"
 #include "common/sha256/sha256.h"
+#include "core/testing/flaky_journal.h"
 #include "firmware/bridge/hub_bridge.h"
 #include "firmware/portable/hal.h"
 #include "server/auth.h"
@@ -236,7 +237,8 @@ TEST(Config, PublishedDevCredentialsAreRefusedOnTheNetworkWithoutDevMode) {
 }
 
 TEST(HttpStatus, HubFailuresAreServerErrors) {
-  EXPECT_EQ(http_status_for(Error{"storage_error", ""}), 500);
+  EXPECT_EQ(http_status_for(Error{"storage_error", ""}), 503);  // retryable
+  EXPECT_EQ(http_status_for(Error{kJournalUncertain, ""}), 503);
   EXPECT_EQ(http_status_for(Error{"corrupt_journal", ""}), 500);
   EXPECT_EQ(http_status_for(Error{"invalid_request", ""}), 400);
   EXPECT_EQ(http_status_for(Error{"stale_revision", ""}), 409);
@@ -315,7 +317,9 @@ class Hub {
     auto cfg = build_config(hc, ".");
     EXPECT_TRUE(cfg.ok()) << (cfg.ok() ? "" : cfg.error().message);
     auth_ = std::make_unique<Authenticator>(cfg.value().hub);
-    service_ = std::make_unique<HubService>(cfg.value(), SqliteJournal::open(db).value(), clock,
+    auto journal = std::make_unique<talos::testing::FlakyJournal>(SqliteJournal::open(db).value());
+    flaky_ = journal.get();
+    service_ = std::make_unique<HubService>(cfg.value(), std::move(journal), clock,
                                             SqliteConfigStore::open(db).value());
     http_ = std::make_unique<HttpServer>(*service_, *auth_,
                                          std::vector<std::string>{"http://localhost:5173"},
@@ -334,8 +338,10 @@ class Hub {
     return c;
   }
   HubService& service() { return *service_; }
+  talos::testing::FlakyJournal& journal() { return *flaky_; }
 
  private:
+  talos::testing::FlakyJournal* flaky_ = nullptr;  // owned by service_
   std::unique_ptr<Authenticator> auth_;
   std::unique_ptr<HubService> service_;
   std::unique_ptr<HttpServer> http_;
@@ -376,6 +382,61 @@ TEST_F(HttpE2E, HealthIsPublicEverythingElseNeedsTheRightCredential) {
   auto r = post(c, "/v1/devices/observations", kNodeToken, json(spoof));
   EXPECT_EQ(r->status, 403);
   EXPECT_EQ(parse<api::ErrorResponse>(r->body).code(), "forbidden");
+}
+
+// ADR 0021: a report that can't be stored gets 503 wherever storage fails (a
+// failed first write used to be 422, which clients drop), and its retry alarms
+// once (a failed later write used to turn it into a duplicate with no alarm).
+TEST_F(HttpE2E, StorageFailureReturns503AndRetryAlarmsOnce) {
+  int failures = 0;
+  for (int at = 0;; ++at) {  // 0: the commit itself fails
+    SCOPED_TRACE(at);
+    Hub hub(temp_db(), clock);
+    auto c = hub.client();
+    ASSERT_EQ(post(c, "/v1/arm", kOwnerToken, R"({"mode":"ARM_MODE_ARMED_AWAY"})")->status, 200);
+    hub.journal().fail_commit = at == 0;
+    hub.journal().fail_at = at;
+    auto r = post(c, "/v1/devices/observations", kNodeToken, json(motion(1)));
+    hub.journal().fail_commit = false;
+    ASSERT_TRUE(r);
+    if (r->status == 200) break;
+    ++failures;
+    EXPECT_EQ(r->status, 503);
+    EXPECT_EQ(parse<api::ErrorResponse>(r->body).code(), "storage_error");
+    r = post(c, "/v1/devices/observations", kNodeToken, json(motion(1)));
+    ASSERT_EQ(r->status, 200) << r->body;
+    EXPECT_EQ(parse<api::IngestResponse>(r->body).status(), "accepted");
+    EXPECT_EQ(
+        parse<api::PendingCommands>(c.Get("/v1/devices/commands", bearer(kSpeakerToken))->body)
+            .commands_size(),
+        1);
+  }
+  EXPECT_GE(failures, 4);
+}
+
+// An ACK that can't be stored is retryable too, and is not half applied.
+TEST_F(HttpE2E, AckStorageFailureReturns503AndRetrySucceeds) {
+  Hub hub(db, clock);
+  auto c = hub.client();
+  ASSERT_EQ(post(c, "/v1/arm", kOwnerToken, R"({"mode":"ARM_MODE_ARMED_AWAY"})")->status, 200);
+  ASSERT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
+  auto pending =
+      parse<api::PendingCommands>(c.Get("/v1/devices/commands", bearer(kSpeakerToken))->body);
+  ASSERT_EQ(pending.commands_size(), 1);
+  const std::string ack = R"({"commandId":")" + pending.commands(0).id() + R"(","accepted":true})";
+  hub.journal().fail_commit = true;
+  EXPECT_EQ(post(c, "/v1/devices/acks", kSpeakerToken, ack)->status, 503);
+  hub.journal().fail_commit = false;
+  EXPECT_EQ(post(c, "/v1/devices/acks", kSpeakerToken, ack)->status, 200);
+}
+
+TEST_F(HttpE2E, AnUncertainJournalHaltsTheHub) {
+  Hub hub(db, clock);
+  auto c = hub.client();
+  EXPECT_FALSE(hub.service().halted());
+  hub.journal().uncertain_commit = true;
+  EXPECT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 503);
+  EXPECT_TRUE(hub.service().halted());  // main() then exits with status 3
 }
 
 TEST_F(HttpE2E, IntrusionRuleCommandAckAndVerificationOverHttp) {
@@ -933,7 +994,7 @@ TEST_F(HttpE2E, TamperOpenFaultsTheDeviceUntilRestored) {
   open.kind = fw::EventKind::kTamper;
   open.priority = fw::Priority::kP0Critical;
   open.flag = true;
-  const auto acks = hub.service().device_exchange(DeviceId("node-12"), {open}, 512);
+  const auto acks = hub.service().device_exchange(DeviceId("node-12"), {open}, 512).value();
   ASSERT_FALSE(acks.empty());
   EXPECT_TRUE(std::holds_alternative<fw::Ack>(acks.front()));
   const auto h = health_of("node-12");

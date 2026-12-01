@@ -121,7 +121,7 @@ IngestResult Ingestor::ingest(const ObservationEnvelope& env, Timestamp received
   }
 
   auto appended = journal_.append(received_at, ObservationRecorded{env, check.order});
-  if (!appended) return {IngestStatus::kRejected, std::nullopt, appended.error()};
+  if (!appended) return {IngestStatus::kStorageFailed, std::nullopt, appended.error()};
   tracker_.record(env.source.device, env.position);
   return {IngestStatus::kAccepted, std::move(appended).value(), {}};
 }

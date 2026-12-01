@@ -103,9 +103,20 @@ struct JournalEntry {
   bool operator==(const JournalEntry&) const = default;
 };
 
+// Error code when the journal can't tell whether a batch was stored. Nothing
+// may be appended after it: the owner stops and rebuilds from what is stored.
+inline constexpr const char* kJournalUncertain = "journal_uncertain";
+
 class IJournal {
  public:
   virtual ~IJournal() = default;
+  // A batch is stored whole or not at all (one at a time, no nesting). Entries
+  // appended in it are visible to read() and last_seq() at once, and gone
+  // after a rollback. A failed commit has rolled back, unless it returns
+  // kJournalUncertain. Outside a batch every append is stored on its own.
+  virtual Status begin() = 0;
+  virtual Status commit() = 0;
+  virtual Status rollback() = 0;
   // Assigns journal_seq and normalizes received_at; returns the stored entry.
   virtual Result<JournalEntry> append(Timestamp received_at, DomainEvent event) = 0;
   // Entries with journal_seq > after_seq, in order, at most `limit`.
@@ -117,12 +128,16 @@ class IJournal {
 // behind the same interface and must pass the same tests.
 class InMemoryJournal final : public IJournal {
  public:
+  Status begin() override;
+  Status commit() override;
+  Status rollback() override;
   Result<JournalEntry> append(Timestamp received_at, DomainEvent event) override;
   std::vector<JournalEntry> read(std::uint64_t after_seq, std::size_t limit) const override;
   std::uint64_t last_seq() const override { return entries_.size(); }
 
  private:
   std::vector<JournalEntry> entries_;
+  std::optional<std::size_t> batch_start_;  // entries before the open batch
 };
 
 // Reads the whole journal after `after_seq` (convenience for replay).

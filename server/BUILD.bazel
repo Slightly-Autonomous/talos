@@ -62,6 +62,7 @@ cc_test(
     deps = [
         ":server",
         "//codec:yaml_loader",
+        "//core/testing:flaky_journal",
         "@cpp-httplib",
         "@googletest//:gtest_main",
         "@protobuf//:json_util",
@@ -78,6 +79,7 @@ cc_test(
         ":server",
         "//codec:yaml_loader",
         "//common/coap",
+        "//core/testing:flaky_journal",
         "//firmware/portable",
         "//firmware/sim",
         "//firmware/sim:udp_datagram",

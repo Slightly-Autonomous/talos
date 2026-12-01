@@ -89,6 +89,9 @@ export class FrigateConnector {
     this.bootEpoch = Math.floor(this.now() / 1000);
   }
 
+  // True when the hub took it, false when it refused it for good. Throws when
+  // it could not be stored (503), is rate limited or unreachable: the caller
+  // must keep what it was sending and try again.
   private async post(cam: CameraMapping, body: Record<string, unknown>): Promise<boolean> {
     const seq = (this.seq.get(cam.deviceId) ?? 0) + 1;
     this.seq.set(cam.deviceId, seq);
@@ -102,6 +105,7 @@ export class FrigateConnector {
         ...body,
       }),
     });
+    if (r.status >= 500 || r.status === 429) throw new Error(`hub ${r.status}`);
     return r.ok;
   }
 
@@ -122,12 +126,19 @@ export class FrigateConnector {
     const events = (await res.json()) as FrigateEvent[];
     let posted = 0;
     for (const e of [...events].sort((a, b) => a.start_time - b.start_time)) {
-      this.after = Math.max(this.after, Math.floor(e.start_time));
+      // Only once an event is handled may the next poll start after it: post()
+      // throws when the hub can't store it, and the next poll sends it again.
+      const done = () => {
+        this.seen.add(e.id);
+        this.after = Math.max(this.after, Math.floor(e.start_time));
+      };
       if (this.seen.has(e.id)) continue;
       const cam = this.o.cameras[e.camera];
-      if (!cam) continue; // unmapped camera: ignore
-      this.seen.add(e.id);
-      if (this.ownEvents.has(e.id)) continue; // our own bookmarks: reported as clips
+      // An unmapped camera is ignored; our own bookmarks are reported as clips.
+      if (!cam || this.ownEvents.has(e.id)) {
+        done();
+        continue;
+      }
       const score = e.top_score ?? e.data?.top_score ?? e.data?.score ?? 0;
       const objectDetected: Record<string, unknown> = {
         label: e.label,
@@ -142,6 +153,7 @@ export class FrigateConnector {
         observedAtUnixMs: String(Math.round(e.start_time * 1000)),
         payload: { objectDetected },
       });
+      done();
       if (ok) posted++;
     }
     return posted;
@@ -260,7 +272,7 @@ export class FrigateConnector {
           eventType: "camera.clip_recorded",
           eventId: `${cam.deviceId}:clip:${p.eventId}`,
           payload: { clipRecorded: { commandId: p.commandId, media: mediaRef(e) } },
-        });
+        }).catch(() => false); // not stored: keep this clip, and don't repeat the others
         if (ok) {
           reported++;
           continue;

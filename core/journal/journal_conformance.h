@@ -109,8 +109,36 @@ TYPED_TEST_P(JournalConformance, SurvivesReopen) {
   EXPECT_TRUE(next.clock_regressed);
 }
 
+TYPED_TEST_P(JournalConformance, BatchIsStoredWholeOrNotAtAll) {
+  auto j = TypeParam::make();
+  (void)j->append(Timestamp{500}, conformance_events()[0]);
+  const auto before = read_all(*j);
+
+  ASSERT_TRUE(j->begin());
+  EXPECT_FALSE(j->begin());  // no nesting
+  ASSERT_TRUE(j->append(Timestamp{900}, conformance_events()[1]).ok());
+  ASSERT_TRUE(j->append(Timestamp{901}, conformance_events()[2]).ok());
+  EXPECT_EQ(j->last_seq(), 3u);
+  EXPECT_EQ(read_all(*j).size(), 3u);  // visible inside the batch
+  ASSERT_TRUE(j->rollback());
+  EXPECT_EQ(read_all(*j), before);
+  EXPECT_EQ(j->last_seq(), 1u);
+  EXPECT_FALSE(j->commit());
+  EXPECT_FALSE(j->rollback());
+
+  // A rolled-back batch leaves no trace in sequence numbers or receipt times.
+  ASSERT_TRUE(j->begin());
+  auto next = j->append(Timestamp{600}, conformance_events()[1]);
+  ASSERT_TRUE(next.ok());
+  EXPECT_EQ(next.value().journal_seq, 2u);
+  EXPECT_EQ(next.value().received_at, Timestamp{600});
+  EXPECT_FALSE(next.value().clock_regressed);
+  ASSERT_TRUE(j->commit());
+  EXPECT_EQ(read_all(*j).size(), 2u);
+}
+
 REGISTER_TYPED_TEST_SUITE_P(JournalConformance, AssignsSequentialSeqFromOne,
                             RoundTripsEveryEventKind, ReceivedAtNonDecreasingWithRegressionFlag,
-                            PagesAfterSeq, SurvivesReopen);
+                            PagesAfterSeq, SurvivesReopen, BatchIsStoredWholeOrNotAtAll);
 
 }  // namespace talos::testing

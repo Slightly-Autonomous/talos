@@ -192,10 +192,17 @@ std::vector<std::uint8_t> CoapServer::handle(const std::vector<std::uint8_t>& da
     ++hub_.metrics().coap_rate_limited;
     return reply(coap::kTooManyRequests, 0);
   }
-  remember_tag(device, tag);  // only once admitted, so a refused frame can be retried
+  const auto exchanged = hub_.device_exchange(DeviceId(device), events, kDownlinkBudget, fresh);
+  if (!exchanged) {
+    // Nothing is ACKed, cached or remembered: the node keeps its events, and
+    // its retry (even of the identical datagram) is handled as a new frame.
+    ++hub_.metrics().coap_storage_unavailable;
+    return reply(coap::kServiceUnavailable, 0);
+  }
+  const auto& items = exchanged.value();
+  remember_tag(device, tag);  // only once handled, so a refused frame can be retried
   if (!fresh) ++hub_.metrics().coap_replayed;
   ++hub_.metrics().coap_frames_ok;
-  const auto items = hub_.device_exchange(DeviceId(device), events, kDownlinkBudget, fresh);
   fw::wire::DownlinkWriter w(payload.data(), payload.size());
   for (const auto& d : items) {
     if (!w.add(d)) break;

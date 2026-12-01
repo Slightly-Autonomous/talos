@@ -4,7 +4,9 @@
 //     -> verify pending commands -> rules -> policy -> ledger -> outbound
 //
 // Every decision is journaled before it takes effect, so the journal alone
-// rebuilds the engine (constructor restores from it). The engine never reads
+// rebuilds the engine (constructor restores from it). Each public call is one
+// atomic journal batch (ADR 0021): if it can't be stored, the engine is as it
+// was before the call, and the caller must retry. The engine never reads
 // the wall clock; time comes from the injected IClock. Transports, storage and
 // the network live outside: the twin drives it today, the Phase 3 server will
 // wrap the same class.
@@ -12,12 +14,15 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "core/base/result.h"
 #include "core/domain/property.h"
 #include "core/execution/ledger.h"
 #include "core/ingest/ingestor.h"
+#include "core/journal/batch_journal.h"
 #include "core/journal/journal.h"
 #include "core/policy/policy.h"
 #include "core/rules/rules.h"
@@ -44,8 +49,11 @@ class HubEngine {
   HubEngine(const HubEngine&) = delete;
   HubEngine& operator=(const HubEngine&) = delete;
 
-  // A journal failure after the observation was recorded is reported in
-  // `error`, and rules do not run for it.
+  // The observation, what it verifies and the commands its rules make are
+  // stored together. If they can't be, nothing is (kStorageFailed): the sender
+  // must not be told it was received, and its retry is handled as new. A rule
+  // that fails for another reason is reported in `error`; the observation
+  // stays accepted, so it can't block the sender's queue forever.
   // Only an observation that becomes the capability's current state (newest
   // source position) verifies commands or triggers rules; a superseded one is
   // journaled as history and flagged in the result.
@@ -89,6 +97,11 @@ class HubEngine {
   std::vector<Command> take_outbound(const DeviceId& device);
 
   const PropertyState& state() const { return state_; }
+  // Batches that could not be stored since start.
+  std::uint64_t storage_failures() const { return storage_failures_; }
+  // The journal can't tell whether its last batch was stored. The engine
+  // refuses every change: the process must restart and rebuild from it.
+  bool halted() const { return halted_; }
   // Whether a source position from this device is unseen and in range.
   bool is_new_position(const DeviceId& device, SourcePosition pos) const {
     return ingestor_.is_new(device, pos);
@@ -96,6 +109,17 @@ class HubEngine {
   Freshness freshness_of(const CapabilityRef& ref) const;
 
  private:
+  // What a batch can change, as it was before its first append.
+  struct Undo {
+    PropertyState state;
+    std::vector<CommandId> pending;
+    SourceTracker tracker;
+  };
+  // Runs `body` as one batch: commits, or restores the engine and returns why.
+  // Only public entry points call it (batches don't nest).
+  Status atomically(const std::function<void()>& body);
+  IngestResult observe(const ObservationEnvelope& env, IngestOptions options);
+  Status run_tick();
   Status journal(DomainEvent event);
   Status journal_all(const std::vector<CommandTransition>& ts);
   enum class Origin { kRequest, kRule };
@@ -113,12 +137,15 @@ class HubEngine {
   const Principal* find_principal(const PrincipalId& id) const;
 
   EngineConfig config_;
-  IJournal& journal_;
+  BatchJournal journal_;
   const IClock& clock_;
   Ingestor ingestor_;
   PropertyState state_;
   // Accepted commands awaiting hand-off, in request order.
   std::vector<CommandId> pending_;
+  std::optional<Undo> undo_;
+  std::uint64_t storage_failures_ = 0;
+  bool halted_ = false;
 };
 
 }  // namespace talos

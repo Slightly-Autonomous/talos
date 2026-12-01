@@ -5,6 +5,25 @@
 
 namespace talos {
 
+Status InMemoryJournal::begin() {
+  if (batch_start_) return Error{"batch_open", "a batch is already open"};
+  batch_start_ = entries_.size();
+  return Status::Ok();
+}
+
+Status InMemoryJournal::commit() {
+  if (!batch_start_) return Error{"no_batch", "commit outside a batch"};
+  batch_start_.reset();
+  return Status::Ok();
+}
+
+Status InMemoryJournal::rollback() {
+  if (!batch_start_) return Error{"no_batch", "rollback outside a batch"};
+  entries_.resize(*batch_start_);
+  batch_start_.reset();
+  return Status::Ok();
+}
+
 Result<JournalEntry> InMemoryJournal::append(Timestamp received_at, DomainEvent event) {
   JournalEntry e;
   e.journal_seq = entries_.size() + 1;

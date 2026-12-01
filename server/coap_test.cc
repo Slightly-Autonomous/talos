@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "codec/yaml_loader.h"
+#include "core/testing/flaky_journal.h"
 #include "firmware/portable/coap_link.h"
 #include "firmware/portable/serial_link.h"
 #include "firmware/portable/wire.h"
@@ -69,7 +70,9 @@ principals:
     const std::string db = temp_db();
     auto cfg = build_config(h, ".");
     EXPECT_TRUE(cfg.ok()) << (cfg.ok() ? "" : cfg.error().message);
-    hub = std::make_unique<HubService>(cfg.value(), SqliteJournal::open(db).value(), clock,
+    auto journal = std::make_unique<talos::testing::FlakyJournal>(SqliteJournal::open(db).value());
+    flaky = journal.get();
+    hub = std::make_unique<HubService>(cfg.value(), std::move(journal), clock,
                                        SqliteConfigStore::open(db).value(),
                                        SqliteFirmwareStore::open(db).value());
     coap = std::make_unique<CoapServer>(*hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1000, 1000);
@@ -79,6 +82,7 @@ principals:
   ~Fixture() { coap->stop(); }
 
   AtomicClock clock{1'800'000'000'000};
+  talos::testing::FlakyJournal* flaky = nullptr;  // owned by the hub
   std::unique_ptr<HubService> hub;
   std::unique_ptr<CoapServer> coap;
   int port = 0;
@@ -386,6 +390,104 @@ TEST(CoapIngress, ReplayedFrameFloodCannotThrottleTheGenuineDevice) {
   EXPECT_EQ(journaled(*f.hub, "contact.opened"), 2u);
 }
 
+// A door opening that makes the patio speaker talk.
+sv::HubConfig door_alarm() {
+  sv::HubConfig h;
+  EXPECT_TRUE(codec::parse_yaml(R"(
+rules:
+  - id: door_alarm
+    revision: 1
+    property_id: house-01
+    principal_id: "rule:door_alarm"
+    enabled: true
+    trigger_event_type: contact.opened
+    actions:
+      - operation: audio.speak
+        target: {device_id: patio_speaker, capability_id: audio.speak}
+        args: {audio_speak: {text: "Door opened.", volume_percent: 80}}
+        ttl_ms: 60000
+        verification_window_ms: 3000
+)",
+                                h));
+  return h;
+}
+
+// ADR 0021: an event the hub could not store was ACKed, so the node deleted it
+// and no alarm fired. Wherever storage fails, the node gets no ACK, and even
+// the identical datagram is then handled as new and alarms once.
+TEST(CoapIngress, StorageFailureIsNotAckedOrCachedAndRetryAlarms) {
+  int failures = 0;
+  for (int at = 0;; ++at) {  // 0: the commit itself fails
+    SCOPED_TRACE(at);
+    Fixture f(door_alarm());
+    CoapServer server(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1000, 1000);
+    const std::string node = "10.0.0.12:5683";
+    const auto datagram = request("node-12", kNodeKey, 10, 1);
+    f.flaky->fail_commit = at == 0;
+    f.flaky->fail_at = at;
+    const auto first = server.handle(datagram, node);
+    f.flaky->fail_commit = false;
+    if (reply_code(first) == coap::kChanged) break;
+    ++failures;
+    EXPECT_EQ(reply_code(first), coap::kServiceUnavailable);
+    EXPECT_EQ(journaled(*f.hub, "contact.opened"), 0u);
+    EXPECT_EQ(f.hub->take_commands(DeviceId("patio_speaker")).commands_size(), 0);
+    EXPECT_EQ(f.hub->metrics().coap_storage_unavailable.load(), 1u);
+    EXPECT_EQ(f.hub->metrics().journal_append_failures.load(), 1u);
+
+    const auto second = server.handle(datagram, node);
+    EXPECT_EQ(reply_code(second), coap::kChanged);
+    EXPECT_EQ(server.handle(datagram, node), second);  // now it is cached
+    EXPECT_EQ(journaled(*f.hub, "contact.opened"), 1u);
+    EXPECT_EQ(f.hub->take_commands(DeviceId("patio_speaker")).commands_size(), 1);
+  }
+  EXPECT_GE(failures, 4);
+}
+
+// One event of a frame can't be stored: none is ACKed, and the retry stores
+// only what was missing.
+TEST(CoapIngress, MixedFrameFailureRetriesSafely) {
+  Fixture f;
+  fw::DeviceEvent beat;
+  beat.boot_epoch = 1;
+  beat.seq = 1;
+  beat.kind = fw::EventKind::kHeartbeat;
+  beat.a = 3'900;
+  fw::DeviceEvent beat2 = beat;
+  beat2.seq = 2;
+  f.flaky->fail_at = 2;  // the second event's only append
+  const auto failed = f.hub->device_exchange(DeviceId("node-12"), {beat, beat2}, 512);
+  ASSERT_FALSE(failed.ok());
+  EXPECT_EQ(failed.error().code, "storage_error");
+  EXPECT_EQ(journaled(*f.hub, "device.heartbeat"), 1u);
+  const auto retried = f.hub->device_exchange(DeviceId("node-12"), {beat, beat2}, 512);
+  ASSERT_TRUE(retried.ok());
+  int acks = 0;
+  for (const auto& d : retried.value()) acks += std::holds_alternative<fw::Ack>(d);
+  EXPECT_EQ(acks, 2);
+  EXPECT_EQ(journaled(*f.hub, "device.heartbeat"), 2u);
+}
+
+// The real firmware keeps a door opening while the hub's disk is full, and the
+// hub alarms once when it can store again.
+TEST(CoapIngress, DiskFullRetainsTheOpeningUntilRecovery) {
+  Fixture f(door_alarm());
+  CoapNode n(f.port);
+  n.node.boot();
+  ASSERT_TRUE(pump_until(f, n, 2000, [&] { return journaled(*f.hub, "contact.state") >= 1; }));
+  f.flaky->fail = true;
+  n.node.gpio.set(0, true);
+  ASSERT_TRUE(pump_until(f, n, 2000, [&] {
+    return f.hub->metrics().coap_storage_unavailable.load() >= 2;  // sent, refused, sent again
+  }));
+  EXPECT_EQ(journaled(*f.hub, "contact.opened"), 0u);
+  f.flaky->fail = false;
+  EXPECT_TRUE(pump_until(f, n, 4000, [&] { return journaled(*f.hub, "contact.opened") >= 1; }));
+  pump(f, n, 100);
+  EXPECT_EQ(journaled(*f.hub, "contact.opened"), 1u);
+  EXPECT_EQ(f.hub->take_commands(DeviceId("patio_speaker")).commands_size(), 1);
+}
+
 // Red team #10 (a9_cache.py): junk from a spoofed source using the node's
 // upcoming message ids must not poison the reply the node gets.
 TEST(CoapIngress, SpoofedDatagramsCannotPoisonTheRetransmissionCache) {
@@ -452,7 +554,7 @@ TEST(CoapIngress, ImportingAnotherBoardsReleaseCannotChangeAScheduledCampaign) {
   idle.kind = fw::EventKind::kOtaStatus;
   idle.a = 0;  // idle, running version 1
   idle.b = 1;
-  const auto items = f.hub->device_exchange(DeviceId("node-12"), {idle}, 1024);
+  const auto items = f.hub->device_exchange(DeviceId("node-12"), {idle}, 1024).value();
   bool offered = false;
   for (const auto& d : items) {
     if (const auto* o = std::get_if<fw::OtaOffer>(&d)) {

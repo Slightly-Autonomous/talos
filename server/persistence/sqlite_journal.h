@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "core/base/result.h"
@@ -23,6 +24,9 @@ class SqliteJournal final : public IJournal {
   SqliteJournal(const SqliteJournal&) = delete;
   SqliteJournal& operator=(const SqliteJournal&) = delete;
 
+  Status begin() override;
+  Status commit() override;
+  Status rollback() override;
   Result<JournalEntry> append(Timestamp received_at, DomainEvent event) override;
   std::vector<JournalEntry> read(std::uint64_t after_seq, std::size_t limit) const override;
   std::uint64_t last_seq() const override { return last_seq_; }
@@ -32,11 +36,18 @@ class SqliteJournal final : public IJournal {
  private:
   SqliteJournal(sqlite3* db, std::string path) : db_(db), path_(std::move(path)) {}
   Status initialize();
+  // Compares what is stored with what this object believes is stored.
+  Status verify_head() const;
 
   sqlite3* db_;
   std::string path_;
   std::uint64_t last_seq_ = 0;
   Timestamp last_received_;
+  struct Head {
+    std::uint64_t seq = 0;
+    Timestamp received;
+  };
+  std::optional<Head> batch_start_;  // the head before the open batch
 };
 
 }  // namespace talos::server

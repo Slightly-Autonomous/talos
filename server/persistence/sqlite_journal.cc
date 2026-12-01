@@ -85,6 +85,8 @@ Result<std::unique_ptr<SqliteJournal>> SqliteJournal::open(const std::string& pa
 SqliteJournal::~SqliteJournal() { sqlite3_close(db_); }
 
 Status SqliteJournal::initialize() {
+  // The config and firmware stores write to the same file on their own connections.
+  sqlite3_busy_timeout(db_, 5000);
   for (const char* pragma :
        {"PRAGMA journal_mode=WAL;", "PRAGMA synchronous=FULL;", "PRAGMA foreign_keys=ON;"}) {
     if (Status s = exec(db_, pragma); !s) return s;
@@ -136,7 +138,55 @@ Status SqliteJournal::initialize() {
   return Status::Ok();
 }
 
+Status SqliteJournal::begin() {
+  if (batch_start_) return Error{"batch_open", "a batch is already open"};
+  if (Status s = exec(db_, "BEGIN IMMEDIATE;"); !s) return s;
+  batch_start_ = Head{last_seq_, last_received_};
+  return Status::Ok();
+}
+
+Status SqliteJournal::commit() {
+  if (!batch_start_) return Error{"no_batch", "commit outside a batch"};
+  // SQLite rolls a transaction back by itself on some errors (disk full, I/O).
+  // COMMIT would then fail, or with nothing open succeed at storing nothing.
+  Status s = sqlite3_get_autocommit(db_)
+                 ? Status(Error{"storage_error", "sqlite rolled the batch back"})
+                 : exec(db_, "COMMIT;");
+  if (s) {
+    batch_start_.reset();
+    return s;
+  }
+  Status undone = rollback();
+  return undone ? s : undone;
+}
+
+Status SqliteJournal::rollback() {
+  if (!batch_start_) return Error{"no_batch", "rollback outside a batch"};
+  if (!sqlite3_get_autocommit(db_)) (void)exec(db_, "ROLLBACK;");
+  last_seq_ = batch_start_->seq;
+  last_received_ = batch_start_->received;
+  batch_start_.reset();
+  return verify_head();
+}
+
+Status SqliteJournal::verify_head() const {
+  // Still in a transaction, unreadable, or not where we believe it is: the
+  // outcome is unknown, and continuing could reuse or skip a sequence number.
+  if (sqlite3_get_autocommit(db_)) {
+    Stmt q(db_, "SELECT COALESCE(MAX(journal_seq), 0) FROM journal;");
+    if (q.ok() && sqlite3_step(q.get()) == SQLITE_ROW &&
+        static_cast<std::uint64_t>(sqlite3_column_int64(q.get(), 0)) == last_seq_) {
+      return Status::Ok();
+    }
+  }
+  return Error{kJournalUncertain, "cannot confirm what " + path_ + " holds after a failed batch"};
+}
+
 Result<JournalEntry> SqliteJournal::append(Timestamp received_at, DomainEvent event) {
+  // Never let the rest of a batch that SQLite rolled back commit on its own.
+  if (batch_start_ && sqlite3_get_autocommit(db_)) {
+    return Error{"storage_error", "the batch was rolled back by sqlite"};
+  }
   JournalEntry e;
   e.journal_seq = last_seq_ + 1;
   e.received_at = received_at;

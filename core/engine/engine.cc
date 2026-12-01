@@ -9,7 +9,7 @@ namespace talos {
 
 HubEngine::HubEngine(EngineConfig config, IJournal& journal, const IClock& clock)
     : config_(std::move(config)),
-      journal_(journal),
+      journal_(journal, [this] { undo_.emplace(Undo{state_, pending_, ingestor_.tracker()}); }),
       clock_(clock),
       ingestor_(config_.property, journal_) {
   ingestor_.restore();
@@ -32,6 +32,24 @@ HubEngine::HubEngine(EngineConfig config, IJournal& journal, const IClock& clock
     if (spec && spec->hub_internal) continue;
     pending_.push_back(rec->command.id);
   }
+}
+
+Status HubEngine::atomically(const std::function<void()>& body) {
+  if (halted_) return Error{kJournalUncertain, "the engine stopped after an uncertain commit"};
+  if (Status s = journal_.begin(); !s) return s;
+  body();
+  Status s = journal_.commit();
+  if (!s) {
+    if (undo_) {
+      state_ = std::move(undo_->state);
+      pending_ = std::move(undo_->pending);
+      ingestor_.set_tracker(std::move(undo_->tracker));
+    }
+    ++storage_failures_;
+    if (s.error().code == kJournalUncertain) halted_ = true;
+  }
+  undo_.reset();
+  return s;
 }
 
 Status HubEngine::journal(DomainEvent event) {
@@ -60,6 +78,14 @@ Freshness HubEngine::freshness_of(const CapabilityRef& ref) const {
 }
 
 IngestResult HubEngine::on_observation(const ObservationEnvelope& env, IngestOptions options) {
+  IngestResult r;
+  if (Status s = atomically([&] { r = observe(env, options); }); !s) {
+    return {IngestStatus::kStorageFailed, std::nullopt, s.error()};
+  }
+  return r;
+}
+
+IngestResult HubEngine::observe(const ObservationEnvelope& env, IngestOptions options) {
   // The hub's tamper state before this report: a boot state report of an open
   // lid that the hub last knew closed is an opening nobody reported.
   std::optional<bool> prior_tamper;
@@ -150,7 +176,13 @@ void HubEngine::run_rules(const ObservationEnvelope& env, IngestResult& r) {
 }
 
 RequestResult HubEngine::request(const Command& command, bool record_denial) {
-  return submit(command, Origin::kRequest, record_denial);
+  RequestResult r{command.id, false, false, {}, {}, false, {}};
+  if (Status s = atomically([&] { r = submit(command, Origin::kRequest, record_denial); }); !s) {
+    RequestResult failed{command.id, false, false, {}, {}, false, {}};
+    failed.error = s.error();
+    return failed;
+  }
+  return r;
 }
 
 Authorization HubEngine::authorize(const Command& command, Origin origin,
@@ -281,8 +313,7 @@ std::vector<Command> HubEngine::hand_off(const DeviceId* device) {
   const Timestamp now = clock_.now();
   std::vector<Command> out;
   std::vector<CommandId> keep;
-  for (std::size_t i = 0; i < pending_.size(); ++i) {
-    const CommandId& id = pending_[i];
+  for (const CommandId& id : pending_) {
     const CommandRecord* rec = state_.commands.find(id);
     if (!rec || rec->status != CommandStatus::kAccepted) continue;  // expired/canceled
     if (const OperationSpec* spec = find_operation(rec->command.operation);
@@ -295,12 +326,9 @@ std::vector<Command> HubEngine::hand_off(const DeviceId* device) {
     }
     auto ts = state_.commands.dispatch(id, now);
     if (!ts.ok()) continue;
-    if (!journal_all(ts.value())) {
-      // Fail closed: never hand over a command the journal does not show as
-      // dispatched. It stays pending (or expires) for a later attempt.
-      keep.insert(keep.end(), pending_.begin() + static_cast<std::ptrdiff_t>(i), pending_.end());
-      break;
-    }
+    // Fail closed: the batch fails with it, so nothing is handed over and
+    // every command stays pending (or expires) for a later attempt.
+    if (!journal_all(ts.value())) return {};
     rec = state_.commands.find(id);
     if (rec && rec->status == CommandStatus::kDispatched) out.push_back(rec->command);
   }
@@ -308,18 +336,32 @@ std::vector<Command> HubEngine::hand_off(const DeviceId* device) {
   return out;
 }
 
-std::vector<Command> HubEngine::take_outbound() { return hand_off(nullptr); }
+std::vector<Command> HubEngine::take_outbound() {
+  std::vector<Command> out;
+  if (!atomically([&] { out = hand_off(nullptr); })) out.clear();
+  return out;
+}
 
-std::vector<Command> HubEngine::take_outbound(const DeviceId& device) { return hand_off(&device); }
+std::vector<Command> HubEngine::take_outbound(const DeviceId& device) {
+  std::vector<Command> out;
+  if (!atomically([&] { out = hand_off(&device); })) out.clear();
+  return out;
+}
 
 Result<std::vector<CommandTransition>> HubEngine::on_ack(const CommandAck& ack) {
   auto ts = state_.commands.on_ack(ack, clock_.now());
   if (!ts.ok()) return ts;
-  if (Status s = journal_all(ts.value()); !s) return s.error();
+  if (Status s = atomically([&] { (void)journal_all(ts.value()); }); !s) return s.error();
   return ts;
 }
 
 Status HubEngine::tick() {
+  Status result;
+  if (Status s = atomically([&] { result = run_tick(); }); !s) return s;
+  return result;
+}
+
+Status HubEngine::run_tick() {
   Status s = journal_all(state_.commands.tick(clock_.now()));
   std::vector<DeviceId> expired;
   for (const auto& [device, w] : state_.maintenance) {
@@ -342,15 +384,15 @@ Status HubEngine::set_arm_mode(ArmMode mode, const PrincipalId& principal_id) {
   if (!principal) return Error{"unknown_principal", principal_id.str()};
   Authorization auth = authorize_arm_change(*principal, config_.property.id, state_.arm_mode, mode);
   if (!auth.allowed) return Error{"denied", auth.reason};
-  if (state_.arm_mode != mode) return journal(ArmModeChanged{mode, principal_id});
-  return Status::Ok();
+  if (state_.arm_mode == mode) return Status::Ok();
+  return atomically([&] { (void)journal(ArmModeChanged{mode, principal_id}); });
 }
 
 Status HubEngine::reset_source(const DeviceId& device, const PrincipalId& principal) {
   if (!config_.property.find_device(device)) return Error{"not_found", device.str()};
-  if (Status s = journal(SourceReset{device, principal}); !s) return s;
-  ingestor_.reset(device);
-  return Status::Ok();
+  return atomically([&] {
+    if (journal(SourceReset{device, principal})) ingestor_.reset(device);
+  });
 }
 
 Status HubEngine::apply_config(std::uint32_t revision, const std::string& sha256,
@@ -367,7 +409,11 @@ Status HubEngine::apply_config(std::uint32_t revision, const std::string& sha256
   if (revision <= state_.config_revision) {
     return Error{"stale_revision", "revision " + std::to_string(revision) + " is not newer"};
   }
-  if (Status s = journal(ConfigRevisionApplied{revision, sha256, principal}); !s) return s;
+  if (Status s =
+          atomically([&] { (void)journal(ConfigRevisionApplied{revision, sha256, principal}); });
+      !s) {
+    return s;
+  }
   // Assign in place: the ingestor holds a reference to config_.property.
   config_.property = std::move(property);
   config_.rules = std::move(rules);

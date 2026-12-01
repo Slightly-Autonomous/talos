@@ -188,6 +188,7 @@ int main(int argc, char** argv) {
   std::signal(SIGTERM, on_signal);
 
   std::atomic<bool> running{true};
+  std::atomic<bool> halted{false};
   const auto tick_ms = hub_cfg.tick_interval_ms() > 0 ? hub_cfg.tick_interval_ms() : 250;
   std::thread ticker([&] {
     while (running) {
@@ -196,6 +197,13 @@ int main(int argc, char** argv) {
         break;
       }
       hub.tick();
+      if (hub.halted()) {
+        std::fprintf(
+            stderr, "the journal's state is uncertain: stopping, to rebuild from what is stored\n");
+        halted = true;
+        http.stop();
+        break;
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(tick_ms));
     }
   });
@@ -207,5 +215,5 @@ int main(int argc, char** argv) {
   running = false;
   if (coap) coap->stop();
   ticker.join();
-  return 0;
+  return halted ? 3 : 0;
 }

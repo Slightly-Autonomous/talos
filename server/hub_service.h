@@ -67,6 +67,9 @@ class HubService {
   talos::api::v1::PendingCommands take_commands(const DeviceId& device);
 
   void tick();
+  // The journal's state is uncertain: the process must exit and restart, which
+  // rebuilds everything from what is stored.
+  bool halted() const;
 
   // --- Device network plane (ADR 0014) ---------------------------------------------
   // One authenticated CoAP exchange from `device`: ingests events (domain to
@@ -75,9 +78,11 @@ class HubService {
   // `fresh` is false for a frame the ingress classified as a replay or
   // retransmission: its events are still ACKed (and deduplicated), but it
   // gets no config or OTA downlinks and moves no campaign.
-  std::vector<fw::Downlink> device_exchange(const DeviceId& device,
-                                            const std::vector<fw::DeviceEvent>& events,
-                                            std::size_t budget_bytes, bool fresh = true);
+  // An error means an event could not be stored: ACK nothing, so the node keeps
+  // and resends all of them (those already stored are then duplicates).
+  Result<std::vector<fw::Downlink>> device_exchange(const DeviceId& device,
+                                                    const std::vector<fw::DeviceEvent>& events,
+                                                    std::size_t budget_bytes, bool fresh = true);
   // Whether a verified uplink carries at least one event the hub has not
   // seen (by (boot_epoch, seq)). Replays and retransmissions do not, so the
   // ingress charges them to the sender instead of the device's budget.
@@ -126,6 +131,7 @@ class HubService {
 
  private:
   void after_mutation_locked();
+  void count_storage_failures_locked();
   void index_media_locked(const ObservationEnvelope& env);
   talos::api::v1::StateResponse view_locked(const PropertyState& s, Timestamp now) const;
 

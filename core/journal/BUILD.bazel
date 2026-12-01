@@ -3,8 +3,14 @@ load("//bazel:copts.bzl", "TALOS_COPTS")
 
 cc_library(
     name = "journal",
-    srcs = ["journal.cc"],
-    hdrs = ["journal.h"],
+    srcs = [
+        "batch_journal.cc",
+        "journal.cc",
+    ],
+    hdrs = [
+        "batch_journal.h",
+        "journal.h",
+    ],
     copts = TALOS_COPTS,
     visibility = ["//visibility:public"],
     deps = [

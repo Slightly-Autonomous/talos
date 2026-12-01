@@ -47,6 +47,44 @@ test("maps detections to camera observations once, per camera token", async () =
   ).toBe(600);
 });
 
+test("a detection the hub can't store is sent again; a refused one is not", async () => {
+  const events = [
+    { id: "e1", camera: "backyard", label: "person", start_time: 1800000000.5, top_score: 0.9 },
+    { id: "e2", camera: "backyard", label: "car", start_time: 1800000005, top_score: 0.9 },
+  ];
+  const polls: string[] = [];
+  const posted: string[] = [];
+  let status = 503;
+  const f = (async (input: string | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url.startsWith("http://frigate")) {
+      polls.push(url);
+      return Response.json(events);
+    }
+    posted.push((JSON.parse(String(init?.body)) as { eventId: string }).eventId);
+    return Response.json({}, { status });
+  }) as typeof fetch;
+  const c = new FrigateConnector({
+    hubUrl: "http://hub",
+    frigateUrl: "http://frigate:5000",
+    propertyId: "house-01",
+    cameras: { backyard: { deviceId: "cam", token: "t" } },
+    fetch: f,
+  });
+  await expect(c.pollOnce()).rejects.toThrow("hub 503");
+  expect(posted).toEqual(["cam:frigate:e1"]); // order kept: e2 waits for e1
+  status = 200;
+  expect(await c.pollOnce()).toBe(2);
+  expect(polls[1]).toBe(polls[0]); // the next poll did not start after e1
+  expect(posted.slice(1)).toEqual(["cam:frigate:e1", "cam:frigate:e2"]);
+
+  events.push({ id: "e3", camera: "backyard", label: "dog", start_time: 1800000009, top_score: 0.9 });
+  status = 422;
+  expect(await c.pollOnce()).toBe(0);
+  expect(await c.pollOnce()).toBe(0);
+  expect(posted.filter((id) => id === "cam:frigate:e3")).toHaveLength(1);
+});
+
 type Call = { url: string; method: string; body: Record<string, unknown> | null; auth: string | null };
 
 // A scripted hub plus Frigate: returns what the routes say, records every call.

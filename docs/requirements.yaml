@@ -366,3 +366,9 @@ requirements:
     test: deploy/tests/docker_context_test.sh
     severity: critical
     status: implemented
+  - id: REQ-060
+    statement: A hub mutation (an observation with what it verifies and the commands its rules make, an ACK, a tick, a hand-off, an arm, config or source change) is journaled whole or not at all; wherever storage fails, the sender gets no ACK (CoAP 5.03, HTTP 503) and its retry, even the identical datagram, alarms exactly once; if the stored outcome is uncertain the hub stops and rebuilds from the journal
+    subsystem: core.engine
+    test: //core/engine:engine_test (EngineBatch.*), //server/persistence:sqlite_journal_test, //core/journal:in_memory_conformance_test, //server:coap_test (StorageFailureIsNotAckedOrCachedAndRetryAlarms, MixedFrameFailureRetriesSafely, DiskFullRetainsTheOpeningUntilRecovery), //server:server_test (StorageFailureReturns503AndRetryAlarmsOnce, AckStorageFailureReturns503AndRetrySucceeds, AnUncertainJournalHaltsTheHub), connectors/frigate/src/frigate.test.ts
+    severity: critical
+    status: verified_sim

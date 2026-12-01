@@ -24,6 +24,7 @@ inline constexpr std::uint8_t kUnauthorized = code(4, 1);
 inline constexpr std::uint8_t kNotFound = code(4, 4);
 inline constexpr std::uint8_t kTooManyRequests = code(4, 29);
 inline constexpr std::uint8_t kInternalError = code(5, 0);
+inline constexpr std::uint8_t kServiceUnavailable = code(5, 3);
 
 inline constexpr std::uint16_t kOptionUriPath = 11;
 inline constexpr std::size_t kMaxPathSegments = 4;

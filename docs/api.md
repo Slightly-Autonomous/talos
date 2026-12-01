@@ -41,6 +41,7 @@ The API is JSON over HTTP using the protobuf JSON mapping. The schemas are in `c
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/v1/devices/observations` | A device may only report for itself. `eventId` must start with `<device_id>:` (at most 128 of `[A-Za-z0-9_:@.-]`); `eventType` (at most 64 of `[a-z0-9._]`) must fit the payload (e.g. `lock.unlocked` only with `locked:false`). Boot epochs are Unix seconds for HTTP adapters, at most hub time + 300 s |
+| | *any write* | **503** (`storage_error`, `journal_uncertain`): nothing was stored. Keep what you sent and retry; CoAP nodes get `5.03` with no ACKs (ADR 0021) |
 | POST | `/v1/devices/acks` | Only the command's target may ACK. `detail` at most 256 bytes |
 | GET | `/v1/devices/commands` | Drains pending commands for this device |
 

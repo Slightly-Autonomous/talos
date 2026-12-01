@@ -182,10 +182,11 @@ int http_status_for(const Error& e) {
   if (e.code == "unknown_principal") return 403;
   if (e.code == "conflict" || e.code == "stale_revision") return 409;
   if (e.code == "rate_limited") return 429;
+  // Nothing was stored: the caller must keep what it sent and try again.
+  if (e.code == "storage_error" || e.code == kJournalUncertain) return 503;
   // Hub-side failures are not the caller's fault: never report them as 400.
-  if (e.code == "storage_error" || e.code == "corrupt_journal" || e.code == "encode_error" ||
-      e.code == "crypto_unavailable" || e.code == "schema_too_new" ||
-      e.code == "invalid_journal_entry" || e.code == "internal") {
+  if (e.code == "corrupt_journal" || e.code == "encode_error" || e.code == "crypto_unavailable" ||
+      e.code == "schema_too_new" || e.code == "invalid_journal_entry" || e.code == "internal") {
     return 500;
   }
   return 400;

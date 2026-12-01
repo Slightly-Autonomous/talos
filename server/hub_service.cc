@@ -96,6 +96,9 @@ api::IngestResponse ingest_response(const IngestResult& r) {
     case IngestStatus::kRejected:
       out.set_status("rejected");
       break;
+    case IngestStatus::kStorageFailed:  // answered as an error, never as a result
+      out.set_status("storage_failed");
+      break;
   }
   if (r.entry) out.set_journal_seq(r.entry->journal_seq);
   if (r.error) {
@@ -358,7 +361,19 @@ api::JournalPage HubService::journal_page(std::uint64_t after, std::uint32_t lim
   return page;
 }
 
-void HubService::after_mutation_locked() { cv_.notify_all(); }
+void HubService::after_mutation_locked() {
+  count_storage_failures_locked();
+  cv_.notify_all();
+}
+
+void HubService::count_storage_failures_locked() {
+  metrics_.journal_append_failures = engine_->storage_failures();
+}
+
+bool HubService::halted() const {
+  std::lock_guard lock(mu_);
+  return engine_->halted();
+}
 
 Result<api::SetArmModeResponse> HubService::set_arm_mode(const PrincipalId& who, ArmMode mode) {
   std::lock_guard lock(mu_);
@@ -473,18 +488,17 @@ Result<api::IngestResponse> HubService::ingest_observation(
   opts.epoch_ceiling = static_cast<std::uint32_t>(
       std::min<std::int64_t>(now.unix_ms / 1000 + kHttpEpochSkewSeconds, 0xFFFF'FFFFll));
   IngestResult r = engine_->on_observation(env.value(), opts);
-  if (r.status == IngestStatus::kAccepted) index_media_locked(env.value());
   after_mutation_locked();
+  // Nothing was stored (503): the device must keep the report and retry.
+  if (r.status == IngestStatus::kStorageFailed) return *r.error;
+  if (r.status == IngestStatus::kAccepted) index_media_locked(env.value());
   (r.status == IngestStatus::kAccepted    ? metrics_.ingest_accepted
    : r.status == IngestStatus::kDuplicate ? metrics_.ingest_duplicate
                                           : metrics_.ingest_rejected)++;
   note_ingest_locked(device, r, now);
-  // Recorded, but a later journal write (verification, rule commands)
-  // failed: say so loudly instead of reporting success (M6).
-  if (r.status == IngestStatus::kAccepted && r.error) {
-    ++metrics_.journal_append_failures;
-    return *r.error;
-  }
+  // Accepted with an error: a rule could not record its command for a reason
+  // a retry won't fix. The response carries it, and the metric counts it.
+  if (r.status == IngestStatus::kAccepted && r.error) ++metrics_.rule_errors;
   return ingest_response(r);
 }
 
@@ -520,7 +534,8 @@ api::PendingCommands HubService::take_commands(const DeviceId& device) {
 void HubService::tick() {
   std::lock_guard lock(mu_);
   const auto before = journal_->last_seq();
-  if (Status s = engine_->tick(); !s) ++metrics_.journal_append_failures;
+  (void)engine_->tick();
+  count_storage_failures_locked();
   if (journal_->last_seq() != before) after_mutation_locked();
 }
 
@@ -590,9 +605,9 @@ bool HubService::uplink_is_fresh(const DeviceId& device,
   return false;
 }
 
-std::vector<fw::Downlink> HubService::device_exchange(const DeviceId& device,
-                                                      const std::vector<fw::DeviceEvent>& events,
-                                                      std::size_t budget, bool fresh) {
+Result<std::vector<fw::Downlink>> HubService::device_exchange(
+    const DeviceId& device, const std::vector<fw::DeviceEvent>& events, std::size_t budget,
+    bool fresh) {
   std::lock_guard lock(mu_);
   const Timestamp now = clock_.now();
   std::vector<fw::Downlink> out;
@@ -607,6 +622,10 @@ std::vector<fw::Downlink> HubService::device_exchange(const DeviceId& device,
     if (auto env = fw::to_envelope(e, device, config_.engine.property.id)) {
       // CoAP nodes use counter epochs (firmware contract, ADR 0014): no ceiling.
       const IngestResult r = engine_->on_observation(*env);
+      if (r.status == IngestStatus::kStorageFailed) {
+        after_mutation_locked();
+        return *r.error;
+      }
       (r.status == IngestStatus::kAccepted    ? metrics_.ingest_accepted
        : r.status == IngestStatus::kDuplicate ? metrics_.ingest_duplicate
                                               : metrics_.ingest_rejected)++;
@@ -618,12 +637,13 @@ std::vector<fw::Downlink> HubService::device_exchange(const DeviceId& device,
         // path can't take it, but health must still show the open lid.
         registry_.observe_unjournaled(device, e, now);
       }
-      if (r.error && r.status == IngestStatus::kAccepted) ++metrics_.journal_append_failures;
+      if (r.error && r.status == IngestStatus::kAccepted) ++metrics_.rule_errors;
     } else {
       registry_.observe_unjournaled(device, e, now);
     }
     // ACK every authenticated event, even ones ingest rejected: a frame that
-    // can never be accepted must not be retried forever.
+    // can never be accepted must not be retried forever. (One that could not
+    // be stored is different: it returned above, and nothing is ACKed.)
     if (fits(kAckBytes)) out.push_back(fw::Ack{e.boot_epoch, e.seq});
   }
   after_mutation_locked();

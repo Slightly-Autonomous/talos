@@ -5,6 +5,7 @@
 #include "core/engine/preview.h"
 #include "core/execution/operations.h"
 #include "core/testing/fixtures.h"
+#include "core/testing/flaky_journal.h"
 
 namespace talos {
 namespace {
@@ -852,55 +853,207 @@ TEST(EngineCapabilities, UndeclaredTargetCapabilityIsDenied) {
 
 // --- Journal failures propagate (M6) -------------------------------------------------------
 
-class FlakyJournal final : public IJournal {
- public:
-  Result<JournalEntry> append(Timestamp t, DomainEvent e) override {
-    if (fail || (fail_maintenance && std::holds_alternative<MaintenanceChanged>(e))) {
-      return Error{"storage_error", "disk full"};
-    }
-    return inner.append(t, std::move(e));
-  }
-  std::vector<JournalEntry> read(std::uint64_t after, std::size_t limit) const override {
-    return inner.read(after, limit);
-  }
-  std::uint64_t last_seq() const override { return inner.last_seq(); }
-  bool fail = false;
-  bool fail_maintenance = false;
-  InMemoryJournal inner;
-};
+using testing::FlakyJournal;
 
-// Red team: a crash between accepting device.maintenance and journaling its
-// effect left it accepted; on restart it was queued and handed to the node.
-TEST(EngineJournal, AHubInternalCommandLeftAcceptedIsNeverHandedToADevice) {
-  FlakyJournal journal;
-  VirtualClock clock{Timestamp{1'000}};
-  HubEngine engine{tamper_config(), journal, clock};
-  engine.on_observation(
-      observation({DeviceId("node-12"), std::nullopt, CapabilityId("device.health")}, 1,
-                  Heartbeat{3900}, "device.heartbeat"));
+Command maintenance_request(const std::string& id, Timestamp now) {
   Command c;
-  c.id = CommandId("m1");
-  c.idempotency_key = "m1";
+  c.id = CommandId(id);
+  c.idempotency_key = id;
   c.principal = kOwner;
   c.property = PropertyId("house-01");
   c.target = {DeviceId("node-12"), std::nullopt, CapabilityId("device.health")};
   c.operation = "device.maintenance";
   c.args = SetMaintenance{0};
-  c.created_at = clock.now();
-  c.expires_at = clock.now() + Millis{10'000};
-  journal.fail_maintenance = true;
-  auto r = engine.request(c);
-  ASSERT_TRUE(r.error.has_value());
-  EXPECT_EQ(engine.state().commands.find(c.id)->status, CommandStatus::kAccepted);
-  EXPECT_TRUE(engine.take_outbound().empty());
-  journal.fail_maintenance = false;
+  c.created_at = now;
+  c.expires_at = now + Millis{10'000};
+  return c;
+}
+
+const CapabilityRef kNodeHealth{DeviceId("node-12"), std::nullopt, CapabilityId("device.health")};
+
+// Red team: a crash between accepting device.maintenance and journaling its
+// effect left it accepted; on restart it was queued and handed to the node.
+// Batches (ADR 0021) no longer write that, but journals from before them can
+// hold it.
+TEST(EngineJournal, AHubInternalCommandLeftAcceptedIsNeverHandedToADevice) {
+  VirtualClock clock{Timestamp{1'000}};
+  const Command c = maintenance_request("m1", clock.now());
+  InMemoryJournal whole;
+  {
+    HubEngine engine{tamper_config(), whole, clock};
+    engine.on_observation(observation(kNodeHealth, 1, Heartbeat{3900}, "device.heartbeat"));
+    ASSERT_FALSE(engine.request(c).error.has_value());
+  }
+  InMemoryJournal journal;
+  for (const auto& e : read_all(whole)) {
+    if (std::holds_alternative<MaintenanceChanged>(e.event)) break;
+    ASSERT_TRUE(journal.append(e.received_at, e.event).ok());
+  }
+  ASSERT_LT(journal.last_seq(), whole.last_seq());
   HubEngine restarted(tamper_config(), journal, clock);
+  ASSERT_EQ(restarted.state().commands.find(c.id)->status, CommandStatus::kAccepted);
   EXPECT_TRUE(restarted.take_outbound().empty());
   EXPECT_TRUE(restarted.take_outbound(DeviceId("node-12")).empty());
   clock.advance(Millis{10'001});
   ASSERT_TRUE(restarted.tick());
   EXPECT_EQ(restarted.state().commands.find(c.id)->status, CommandStatus::kExpired);
   EXPECT_TRUE(restarted.state().maintenance.empty());
+}
+
+// --- A mutation is stored whole or not at all (ADR 0021) -----------------------------------
+
+// Wherever storing an opening fails, nothing of it remains, and the node's
+// retry alarms exactly once. (Storing the observation but not its alarm made
+// the retry a duplicate whose rules never ran.)
+TEST(EngineBatch, StorageFailureAtEveryAppendThenRetryAlarmsOnce) {
+  const auto opening = observation(kTamper, 2, TamperState{true}, "tamper.opened");
+  int failures = 0;
+  for (int at = 0;; ++at) {  // 0: the commit itself fails
+    SCOPED_TRACE(at);
+    FlakyJournal journal;
+    VirtualClock clock{Timestamp{1'000}};
+    HubEngine engine{tamper_config(), journal, clock};
+    engine.on_observation(observation(kTamper, 1, TamperState{false}, "tamper.closed"));
+    const PropertyState before = engine.state();
+    const auto seq = journal.last_seq();
+
+    journal.fail_commit = at == 0;
+    journal.fail_at = at;
+    const IngestResult r = engine.on_observation(opening);
+    journal.fail_commit = false;
+    if (r.status == IngestStatus::kAccepted) {
+      EXPECT_GT(journal.fail_at, 0);  // past the last append: every one was covered
+      break;
+    }
+    ++failures;
+    EXPECT_EQ(r.status, IngestStatus::kStorageFailed);
+    ASSERT_TRUE(r.error.has_value());
+    EXPECT_EQ(r.error->code, "storage_error");
+    EXPECT_EQ(engine.state(), before);
+    EXPECT_EQ(journal.last_seq(), seq);
+    EXPECT_TRUE(engine.is_new_position(opening.source.device, opening.position));
+    EXPECT_TRUE(engine.take_outbound().empty());
+    EXPECT_EQ(engine.storage_failures(), 1u);
+
+    EXPECT_EQ(engine.on_observation(opening).status, IngestStatus::kAccepted);
+    EXPECT_EQ(engine.take_outbound().size(), 1u);
+    EXPECT_EQ(engine.on_observation(opening).status, IngestStatus::kDuplicate);
+    EXPECT_TRUE(engine.take_outbound().empty());
+    HubEngine restarted(tamper_config(), journal, clock);
+    EXPECT_EQ(restarted.state(), engine.state());
+    EXPECT_TRUE(restarted.take_outbound().empty());
+  }
+  // The commit, the observation, and the alarm's requested and accepted entries.
+  EXPECT_GE(failures, 4);
+}
+
+// If maintenance ended but the open lid's alarm was not stored, nothing would
+// raise it again.
+TEST(EngineBatch, MaintenanceExpiryAndAlarmCommitTogether) {
+  int failures = 0;
+  for (int at = 0;; ++at) {
+    SCOPED_TRACE(at);
+    FlakyJournal journal;
+    VirtualClock clock{Timestamp{1'000}};
+    HubEngine engine{tamper_config(), journal, clock};
+    engine.on_observation(observation(kNodeHealth, 1, Heartbeat{3900}, "device.heartbeat"));
+    ASSERT_FALSE(engine.request(maintenance_request("m1", clock.now())).error.has_value());
+    engine.on_observation(observation(kTamper, 2, TamperState{true}, "tamper.opened"));
+    ASSERT_TRUE(engine.take_outbound().empty());  // suppressed
+    ASSERT_TRUE(engine.state().maintenance.contains(DeviceId("node-12")));
+    clock.set(engine.state().maintenance.at(DeviceId("node-12")).until);
+    const PropertyState before = engine.state();
+
+    journal.fail_commit = at == 0;
+    journal.fail_at = at;
+    const bool ok = engine.tick().ok();
+    journal.fail_commit = false;
+    if (ok) break;
+    ++failures;
+    EXPECT_EQ(engine.state(), before);  // still in maintenance, so it is tried again
+    journal.fail_at = 0;
+    ASSERT_TRUE(engine.tick());
+    EXPECT_TRUE(engine.state().maintenance.empty());
+    EXPECT_EQ(engine.take_outbound().size(), 1u);
+  }
+  EXPECT_GE(failures, 4);
+}
+
+// A hand-off whose dispatch can't be stored hands over nothing, for any of
+// several commands, and all of them go out once storage works.
+TEST(EngineBatch, HandOffFailureKeepsEveryCommandPending) {
+  for (int at : {0, 1, 2}) {
+    SCOPED_TRACE(at);
+    FlakyJournal journal;
+    VirtualClock clock{Timestamp{1'000}};
+    HubEngine engine{tamper_config(), journal, clock};
+    engine.on_observation(observation(kTamper, 1, TamperState{true}, "tamper.opened"));
+    engine.on_observation(observation(kTamper, 2, TamperState{false}, "tamper.closed"));
+    engine.on_observation(observation(kTamper, 3, TamperState{true}, "tamper.opened"));
+    journal.fail_commit = at == 0;
+    journal.fail_at = at;
+    EXPECT_TRUE(engine.take_outbound().empty());
+    journal.fail_commit = false;
+    journal.fail_at = 0;
+    EXPECT_EQ(engine.take_outbound().size(), 2u);
+    EXPECT_TRUE(engine.take_outbound().empty());
+  }
+}
+
+// A rule that can't record its command for a reason retrying won't fix must
+// not make the sender resend the observation forever.
+TEST(EngineBatch, PermanentRuleErrorDoesNotPoisonObservation) {
+  VirtualClock clock{Timestamp{1'000}};
+  const auto opening = observation(kTamper, 1, TamperState{true}, "tamper.opened");
+  CommandId alarm;
+  {
+    InMemoryJournal scratch;
+    HubEngine engine{tamper_config(), scratch, clock};
+    engine.on_observation(opening);
+    auto out = engine.take_outbound();
+    ASSERT_EQ(out.size(), 1u);
+    alarm = out[0].id;
+  }
+  InMemoryJournal journal;
+  HubEngine engine{tamper_config(), journal, clock};
+  // Another principal already holds the alarm's id and its fallback. Only an
+  // accepted command holds its id, stored as requested plus accepted.
+  auto squat = [&](const std::string& id) {
+    engine.request(
+        request_as(kOwner, id, "audio.speak", kSpeaker, AudioSpeak{"x", 50}, clock.now()));
+    const CommandRecord* rec = engine.state().commands.find(CommandId(id));
+    ASSERT_NE(rec, nullptr);
+    ASSERT_EQ(rec->status, CommandStatus::kAccepted) << reason_of(engine, CommandId(id));
+  };
+  squat(alarm.str());
+  const auto per_request = journal.last_seq();
+  squat(alarm.str() + ":conflict-" + std::to_string(2 * per_request + 1));
+  ASSERT_EQ(journal.last_seq(), 2 * per_request);
+
+  const IngestResult r = engine.on_observation(opening);
+  EXPECT_EQ(r.status, IngestStatus::kAccepted);
+  ASSERT_TRUE(r.error.has_value());
+  EXPECT_EQ(r.error->code, "rule_command_conflict");
+  EXPECT_EQ(engine.storage_failures(), 0u);
+  EXPECT_EQ(engine.on_observation(opening).status, IngestStatus::kDuplicate);
+}
+
+TEST(EngineBatch, AnUncertainCommitStopsEveryChange) {
+  FlakyJournal journal;
+  VirtualClock clock{Timestamp{1'000}};
+  HubEngine engine{tamper_config(), journal, clock};
+  journal.uncertain_commit = true;
+  EXPECT_EQ(
+      engine.on_observation(observation(kTamper, 1, TamperState{true}, "tamper.opened")).status,
+      IngestStatus::kStorageFailed);
+  EXPECT_TRUE(engine.halted());
+  journal.uncertain_commit = false;
+  EXPECT_EQ(
+      engine.on_observation(observation(kTamper, 2, TamperState{true}, "tamper.opened")).status,
+      IngestStatus::kStorageFailed);
+  EXPECT_EQ(engine.set_arm_mode(ArmMode::kArmedAway, kOwner).error().code, kJournalUncertain);
+  EXPECT_FALSE(engine.tick());
+  EXPECT_TRUE(engine.take_outbound().empty());
 }
 
 TEST(EngineJournal, AppendFailuresPropagateAndNothingIsHandedOff) {

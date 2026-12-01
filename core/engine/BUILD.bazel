@@ -35,6 +35,7 @@ cc_test(
     deps = [
         ":engine",
         "//core/testing:fixtures",
+        "//core/testing:flaky_journal",
         "@googletest//:gtest_main",
     ],
 )

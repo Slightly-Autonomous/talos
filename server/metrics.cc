@@ -41,8 +41,15 @@ std::string Metrics::prometheus() const {
           "Accepted observations older than the held source position (history only).", "",
           ingest_superseded);
   counter("talos_ota_chunks_sent_total", "Firmware chunks sent to devices.", "", ota_chunks_sent);
-  counter("talos_journal_append_failures_total", "Journal writes that failed (fail closed).", "",
+  counter("talos_journal_append_failures_total",
+          "Journal batches that could not be stored (nothing of them was kept).", "",
           journal_append_failures);
+  counter("talos_rule_errors_total",
+          "Accepted observations with a rule whose command could not be recorded.", "",
+          rule_errors);
+  counter("talos_coap_storage_unavailable_total",
+          "Device frames answered 5.03 without ACKs because storage failed.", "",
+          coap_storage_unavailable);
   out += "# HELP talos_journal_seq Last journal sequence number.\n# TYPE talos_journal_seq gauge\n";
   out += "talos_journal_seq " + std::to_string(journal_seq) + "\n";
   return out;

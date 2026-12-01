@@ -3,6 +3,7 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 
 #include "core/base/result.h"
 #include "core/domain/property.h"
@@ -13,16 +14,17 @@
 namespace talos {
 
 enum class IngestStatus : std::uint8_t {
-  kAccepted,   // journaled
-  kDuplicate,  // already journaled; no effect
-  kTooOld,     // outside the dedup window; refused to avoid duplicate effects
-  kRejected,   // invalid or not owned by this property
+  kAccepted,       // journaled
+  kDuplicate,      // already journaled; no effect
+  kTooOld,         // outside the dedup window; refused to avoid duplicate effects
+  kRejected,       // invalid or not owned by this property
+  kStorageFailed,  // nothing was stored: the sender must keep it and retry
 };
 
 struct IngestResult {
   IngestStatus status = IngestStatus::kRejected;
   std::optional<JournalEntry> entry;  // when accepted
-  std::optional<Error> error;         // when rejected
+  std::optional<Error> error;         // when rejected or not stored
   // Accepted, but the capability already held a newer source position, so
   // the observation is history only: it neither verifies commands nor
   // triggers rules (set by HubEngine).
@@ -55,6 +57,9 @@ class Ingestor {
   bool is_new(const DeviceId& device, SourcePosition pos) const {
     return tracker_.check(device, pos).verdict == SourceTracker::Verdict::kNew;
   }
+  // Dedup state, for undoing a journal batch that was not stored.
+  const SourceTracker& tracker() const { return tracker_; }
+  void set_tracker(SourceTracker tracker) { tracker_ = std::move(tracker); }
   // Forgets the device's source positions (after a journaled SourceReset).
   void reset(const DeviceId& device) { tracker_.reset(device); }
 

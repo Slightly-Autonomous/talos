@@ -71,6 +71,22 @@ the software work. The review found faults in today's hub and firmware that matt
     alarm. Home use needs a separately powered siren that works without the internet. With no UPS, it
     does not cover a power cut to the Pi.
 
+## Implemented
+- **Item 4 (2026-11-30):**
+  - `BatchJournal` and `IJournal::begin/commit/rollback` make each public `HubEngine` call one
+    batch. It opens at the first append, after a copy of the state, pending list and dedup tracker. A mutation that
+    writes nothing costs nothing. After one failed append the batch refuses the rest, because SQLite may
+    already have rolled back and would store the next one on its own.
+  - `SqliteJournal` uses `BEGIN IMMEDIATE` with a 5 s busy timeout. After any failed batch it compares the
+    file's last sequence number with its own. If it can't confirm it, it returns `journal_uncertain`:
+    the engine refuses every change and `talos_hub` exits with status 3.
+  - A rule that fails for a reason a retry can't fix keeps the observation accepted
+    (`talos_rule_errors_total`), so one event can't block a node's queue.
+  - If one event of a CoAP frame can't be stored, none is ACKed; those already stored are duplicates on the retry.
+  - The Frigate connector used to mark a detection as sent before the hub had stored it. It now retries
+    on 5xx, 429 and network errors.
+  - Tests fail every append in turn, and the commit, at the engine, HTTP and CoAP layers.
+
 ## Layout
 | Path | Holds |
 |---|---|

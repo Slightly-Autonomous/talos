@@ -2,6 +2,15 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:copts.bzl", "TALOS_COPTS")
 
 cc_library(
+    name = "flaky_journal",
+    testonly = True,
+    hdrs = ["flaky_journal.h"],
+    copts = TALOS_COPTS,
+    visibility = ["//:__subpackages__"],
+    deps = ["//core/journal"],
+)
+
+cc_library(
     name = "fixtures",
     testonly = True,
     srcs = ["fixtures.cc"],
