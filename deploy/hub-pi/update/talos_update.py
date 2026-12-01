@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Switches the Pi's hub to a staged release, or puts the old one back (ADR 0021). Runs as root.
 
+    talos_update.py stage <commit> <sha256> < talos_hub
     talos_update.py apply <commit> [--hub-down]
     talos_update.py resolve [--restart-hub]
     talos_update.py status
@@ -35,10 +36,11 @@ import sys
 import tempfile
 import time
 import urllib.request
-from typing import Callable, Optional
+from typing import BinaryIO, Callable, Optional
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RELEASE_FILES = {"talos_hub", "SHA256SUMS"}
+MAX_BINARY_BYTES = 256 * 1024 * 1024
 FREE_BYTES = 512 * 1024 * 1024  # the hub's own disk_low threshold
 # Not caused by a release. Used when there is no running hub to compare with.
 ENVIRONMENT_PROBLEMS = {"clock_untrusted", "journal_ahead_of_clock", "disk_low",
@@ -223,6 +225,53 @@ class Updater:
 
     # --- commands ---------------------------------------------------------------------------------
 
+    def stage(self, commit: str, digest: str, binary: BinaryIO) -> None:
+        """Stores a release without switching to it. It appears whole or not at all."""
+        if not COMMIT.fullmatch(commit) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise Refused("stage needs the full commit and the binary's SHA-256")
+        releases = self.root / "releases"
+        with self._lock(wait=False):
+            # A staged release is never changed. The same one again is fine.
+            if os.path.lexists(releases / commit):
+                self._verify_release(commit)
+                if (releases / commit / "SHA256SUMS").read_text().split()[0] != digest:
+                    raise Refused("a different build of this commit is already staged")
+                self.say(f"{commit} is already staged")
+                return
+            if self.system.free_bytes() < FREE_BYTES + MAX_BINARY_BYTES:
+                raise Refused("not enough free disk space")
+            releases.mkdir(mode=0o755, parents=True, exist_ok=True)
+            for old in releases.glob(".partial-*"):  # an upload that was cut short
+                shutil.rmtree(old)
+            partial = pathlib.Path(tempfile.mkdtemp(prefix=".partial-", dir=releases))
+            try:
+                got, size = hashlib.sha256(), 0
+                with open(partial / "talos_hub", "wb") as f:
+                    for block in iter(lambda: binary.read(1 << 20), b""):
+                        size += len(block)
+                        if size > MAX_BINARY_BYTES:
+                            raise Refused("the binary is too big")
+                        got.update(block)
+                        f.write(block)
+                    os.fchmod(f.fileno(), 0o755)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if got.hexdigest() != digest:
+                    raise Refused("the upload does not match its SHA-256")
+                with open(partial / "SHA256SUMS", "w") as f:
+                    f.write(f"{digest}  talos_hub\n")
+                    os.fchmod(f.fileno(), 0o644)
+                    f.flush()
+                    os.fsync(f.fileno())
+                partial.chmod(0o755)
+                self._sync_dir(partial)
+                os.rename(partial, releases / commit)
+                self._sync_dir(releases)
+            except BaseException:
+                shutil.rmtree(partial, ignore_errors=True)
+                raise
+            self.say(f"{commit} is staged")
+
     def apply(self, commit: str, hub_down: bool = False) -> None:
         with self._lock(wait=False):
             if self._pending_record() is not None:
@@ -329,12 +378,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     a = sub.add_parser("apply")
     a.add_argument("commit")
     a.add_argument("--hub-down", action="store_true")
+    s = sub.add_parser("stage")
+    s.add_argument("commit")
+    s.add_argument("sha256")
     sub.add_parser("resolve").add_argument("--restart-hub", action="store_true")
     sub.add_parser("status")
     args = ap.parse_args(argv)
     updater = Updater(System())
     try:
-        if args.command == "apply":
+        if args.command == "stage":
+            updater.stage(args.commit, args.sha256, sys.stdin.buffer)
+        elif args.command == "apply":
             updater.apply(args.commit, args.hub_down)
         elif args.command == "resolve":
             updater.resolve(args.restart_hub)

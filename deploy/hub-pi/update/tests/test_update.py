@@ -1,4 +1,5 @@
 import hashlib
+import io
 import os
 import pathlib
 import subprocess
@@ -277,6 +278,27 @@ class UpdateTest(unittest.TestCase):
         self.pi.dead.add(OLD)
         self.updater.apply(NEW, hub_down=True)
         self.assertInstalled(NEW)
+
+    def test_staging_stores_a_whole_verified_release_or_nothing(self):
+        commit, data = "d" * 40, b"new hub" * 1000
+        digest = hashlib.sha256(data).hexdigest()
+        releases = self.root / "releases"
+
+        def refused(pattern, *args):
+            with self.assertRaisesRegex(tu.Refused, pattern):
+                self.updater.stage(*args)
+            self.assertEqual(sorted(p.name for p in releases.iterdir()), [OLD, NEW])
+
+        refused("full commit", "../../etc", digest, io.BytesIO(data))
+        refused("does not match", commit, digest, io.BytesIO(data[:-1]))  # a cut-off upload
+        refused("different build", NEW, digest, io.BytesIO(data))
+        (releases / ".partial-left-by-a-power-cut").mkdir()
+        self.updater.stage(commit, digest, io.BytesIO(data))
+        self.assertEqual(sorted(p.name for p in releases.iterdir()), [OLD, NEW, commit])
+        self.assertTrue(os.access(releases / commit / "talos_hub", os.X_OK))
+        self.assertEqual(self.updater.running_release(), OLD)  # staging doesn't switch
+        self.updater.stage(commit, digest, io.BytesIO(b""))  # the same one again
+        self.updater._verify_release(commit)
 
     def test_one_update_at_a_time(self):
         with self.updater._lock(wait=False):

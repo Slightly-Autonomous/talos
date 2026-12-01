@@ -23,6 +23,7 @@
 #include "firmware/bridge/hub_bridge.h"
 #include "firmware/portable/hal.h"
 #include "server/auth.h"
+#include "server/build_info.h"
 #include "server/config.h"
 #include "server/data_check.h"
 #include "server/http_server.h"
@@ -404,7 +405,8 @@ TEST_F(HttpE2E, HealthNamesTheBuildTheConfigAndWhatIsWrong) {
     return std::vector<std::string>(h.problems().begin(), h.problems().end());
   };
   EXPECT_EQ(health().status(), "ok");
-  EXPECT_EQ(health().build_id(), "dev");
+  EXPECT_EQ(health().build_id(), build_id());  // "dev", or the commit in a release build
+  EXPECT_FALSE(health().build_id().empty());
   EXPECT_EQ(health().config_revision(), 1u);
   EXPECT_TRUE(problems().empty());
 
