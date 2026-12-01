@@ -36,7 +36,9 @@ A living register (spec §55). Nothing here is decided until an ADR, a test, a b
 | P1 | API pagination | `/v1/state` returns every non-denied command; paginate or window it (red team #8) | Measured history sizes |
 | P2 | Device credentials | Devices hold both an HTTP token and a CoAP key; CoAP-only nodes could drop the token (red team #4) | Provisioning flow (spec §37) |
 | P1 | NVR | Frigate vs custom adapter, RTSP/ONVIF profiles | Integration proof of concept |
-| P1 | Hub hardware | Pi model vs mini-PC; MQTT placement; RCP firmware | Measured load |
+| P1 | Hub hardware | Decided for the first build: Raspberry Pi 4 Model B with an ESP32-H2 radio (ADR 0021). Open: its RAM, card and power supply under load, `ot-daemon` and RCP recovery, the RTC and siren parts; MQTT placement | ADR 0021 stages 2 and 4-5 |
+| P0 | Alerts lost on a storage failure | Review 2026-11-30, confirmed in code: the hub ACKs an event whose journal append failed, so the node deletes it and no alarm fires. A later append failing in the same event can also leave the alarm half-recorded | ADR 0021 stage 1 (atomic batches, retryable errors) |
+| P1 | Keys in Docker build contexts | Until 2026-11-30 `.dockerignore` missed `secrets/`, nested `.env` files and key files, and `server/Dockerfile` runs `COPY . .`. Fixed and tested, but an image builder that ran earlier may still hold them in its cache (not inspected; CI checkouts never had them) | Owner: clear the development Mac's build cache or rotate the development keys (already due before any node leaves the bench) |
 | P1 | Twin calibration | All PIR/camera/impact/latency parameters in `simulation/scenarios/sites` are placeholders (ADR 0009) | Bench and field measurements, Phase 8 |
 | P2 | Config editing | Floor-plan image import and scale calibration, multi-level, coverage editing, two-person approval (ADR 0012) | Phase 4c / user feedback |
 | P1 | Rule complexity | Cooldowns, priorities, conflicts, sun schedules (ADR 0007) | Scenario coverage |

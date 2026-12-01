@@ -1,10 +1,23 @@
+# Checked by deploy/tests/docker_context_test.sh. A pattern without **/ matches the top level only.
 .git
 bazel-*
 **/node_modules
-.data
-*.db
-*.db-wal
-*.db-shm
-.env
-web/dist
 packages/contracts/src/gen
+web/dist
+
+# Keys, tokens and credentials: never in a build context (ADR 0021).
+**/secrets
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.seed
+**/secure_boot_signing_key*
+**/flash_encryption_key*
+**/.claude
+
+# Hub data: journals hold the home's history.
+**/.data
+**/*.db
+**/*.db-wal
+**/*.db-shm

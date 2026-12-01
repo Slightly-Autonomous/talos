@@ -24,5 +24,6 @@ Short records of why each choice was made. A decision is changed by adding a new
 | [0018](0018-twin-backend-seam.md) | Twin backend seam (L1 behavioural, L2 firmware, L4 hardware) and L1/L2 parity | Accepted |
 | [0019](0019-self-contained-sensor-node.md) | Self-contained sensor node TL-SN-002 (replaces the four-slot node) | Accepted |
 | [0020](0020-vision-node-first-build.md) | Vision Node first build: Pi Zero 2 W, Camera Module 3 Wide NoIR, PoE, Frigate | Accepted |
+| [0021](0021-raspberry-pi-hub.md) | The property hub on a Raspberry Pi 4: Thread host, updates, trust | Accepted |
 
 Open questions live in [open-decisions.md](open-decisions.md).

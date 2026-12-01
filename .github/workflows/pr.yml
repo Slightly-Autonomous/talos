@@ -217,6 +217,8 @@ jobs:
           docker compose -f deploy/docker-compose.yml config --quiet
           docker compose -f deploy/docker-compose.yml --profile supabase-sync config --quiet
           docker compose -f deploy/docker-compose.yml --profile observability config --quiet
+      - name: No keys in a Docker build context
+        run: deploy/tests/docker_context_test.sh
       - name: Build images
         if: github.event_name == 'push'
         run: |

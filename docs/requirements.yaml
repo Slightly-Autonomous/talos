@@ -360,3 +360,9 @@ requirements:
     test: web/src/model/view.test.ts (cameras), web/src/model/config.test.ts (bookmark), web/e2e/camera.spec.ts, tools/devsim/src/devsim.test.ts
     severity: high
     status: verified_sim
+  - id: REQ-059
+    statement: Keys, tokens, environment files and hub journals anywhere in the repository folder never enter a Docker build context, while the files a build needs still do
+    subsystem: deploy
+    test: deploy/tests/docker_context_test.sh
+    severity: critical
+    status: implemented

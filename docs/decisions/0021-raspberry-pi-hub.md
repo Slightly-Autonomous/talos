@@ -1,0 +1,105 @@
+# ADR 0021: The property hub on a Raspberry Pi 4
+
+**Status:** Accepted (owner, 2026-11-30), after two red-team reviews and a blue-team review. Nothing has
+run on a Pi or a Thread radio yet. Stages and gates are at the end; each "must" below is a requirement
+until its stage passes, not a description of today's code.
+
+## Context
+The hub has only run on development machines. The owner has a Raspberry Pi 4 Model B (Wi-Fi only, no
+Ethernet, compact) and an ESP32-H2 dev kit for the Thread radio. Claude, on the owner's Mac, does
+the software work. The review found faults in today's hub and firmware that matter on any host.
+
+## Decision
+1. **Role.** The Pi is the property's only authority (ADR 0004, 0010). Sensors, rules and the journal need
+   neither the Mac nor the internet. The same `talos_hub` runs everywhere: there is no Pi fork.
+2. **OS and services.** Raspberry Pi OS Lite 64-bit (Trixie), not a custom image. Native systemd services
+   with their own users, not Docker. Compose stays a development stack.
+3. **Thread without border routing.** OpenThread's `ot-daemon` drives the radio (RCP) and creates `wpan0`.
+   Sensors only talk to the hub on the same Pi, so the mesh is not routed to the LAN. If `ot-daemon`
+   fails stage 2, the fallback is OTBR on the host with routing and NAT64 off.
+   - The hub gets a fixed extra address on `wpan0`: the dataset's mesh-local prefix plus a fixed,
+     non-reserved interface id. A helper restores it and starts Thread after every daemon start.
+   - CoAP listens on `[::]:5683` (`IPV6_V6ONLY`). It checks the receiving interface, and default-drop
+     nftables allow that port on `wpan0` only. A missing radio or firewall is a reported
+     fault; it never stops the hub (`Wants=`, not `Requires=`).
+   - A dataset mismatch is a fault and is never overwritten. **No in-place dataset rotation**: every node
+     is reprovisioned over USB, because the firmware writes its stored dataset at every start.
+4. **Storage failures must not lose alarms.**
+   - Each engine mutation (observation with its rule actions, ACK, tick, request, hand-off, arm, config,
+     reset) is one atomic journal batch. Engine state, dedup and pending work change only if it commits.
+   - A **storage** failure is retryable: CoAP sends no ACK and caches nothing (5.03), and HTTP answers 503.
+     Permanent rejections are still ACKed. Withholding the ACK alone would be wrong: a stored
+     observation would come back as a duplicate and its rules would never run.
+   - If a commit's outcome is uncertain, the hub exits and rebuilds from the journal.
+   - **A full disk still means no alarm.** Low-space warnings, bounded logs and a reserve file reduce the
+     risk. A node holds 32 events in RAM and its newest 8 unacknowledged P0s across a reboot.
+5. **Time (the Pi 4 has no RTC).**
+   - Ingest and journaling never wait for NTP, and alarms are never held for it.
+   - TTLs and verification windows use a clock that wall-clock steps can't move.
+   - After a reboot with untrusted time, commands from before the reboot expire and maintenance ends,
+     so an open lid alarms. Security rules still respect the arm mode.
+   - Data of unknown age is never fresh. Config revisions are monotonic without relying on the clock.
+   - A battery-backed RTC is added before home use. It does not replace these rules.
+6. **Updates.**
+   - One linux/arm64 Trixie artifact, built on the Mac in a digest-pinned container from
+     `git archive <commit>`. That exact file is tested and deployed, not rebuilt. It must also pass a
+     smoke test on the Pi's Cortex-A72.
+   - Stage → verify → durable `pending` record → atomic `current` symlink → restart → health check →
+     remove `pending` (the commit point). At boot, a root unit undoes any pending update before the
+     hub starts. Rollback changes the **binary only, never the database**.
+   - The previous release must read everything the new one writes. The reader ships a release before
+     the writer, config changes ship separately, and no migration is destructive.
+   - Restoring a backup is an owner-run disaster recovery: ingest stopped, arm mode confirmed.
+   - Deploys happen only when the owner asks. OS security updates are automatic; reboots are not.
+7. **Trust.**
+   - **Bench:** Claude has full sudo, so it is root and effectively the owner. Token separation only
+     prevents mistakes. The system must not be relied on as an alarm.
+   - **Home:** reflash the Pi, rotate every key, token and dataset, and reprovision the nodes. Claude has no root
+     and no owner, device or signing keys. It can stage releases and run one fixed `apply` command.
+     The Pi installs only a manifest the owner signed (`ssh-keygen -Y`, hardware-backed key) for a
+     newer version. App bundles carry no units, hooks or updater.
+   - Nodes do not verify the hub's release signature, so Pi root can serve them unsigned firmware. Secure
+     Boot with a key Claude can't use is that boundary. Burning its eFuses is the owner's decision.
+8. **Access.** SSH with keys only, over the LAN, with a host key verified out of band. No port forwarding. The
+   API stays on loopback (`ssh -L` from the Mac) until there is TLS or an owner-controlled VPN (ADR 0015).
+9. **Secrets.**
+   - On the Pi: `/etc/talos`, readable only by the service that needs each file; data in `/var/lib/talos`.
+   - Backups are encrypted on the Pi to the owner's public key, with one copy off the Mac. The
+     git-ignored `secrets/` folder is not a backup.
+   - Keys must not enter Docker build contexts (`deploy/tests/docker_context_test.sh`).
+10. **Alarm output.** Today Talos can claim detection, logging and best-effort internet notification, not an
+    alarm. Home use needs a separately powered siren that works without the internet. With no UPS, it
+    does not cover a power cut to the Pi.
+
+## Layout
+| Path | Holds |
+|---|---|
+| `deploy/hub-pi/` | systemd units, firewall, config templates, build recipe, `versions.lock` |
+| `tools/hubctl/` | setup, deploy, rollback, status and backup commands, with tests |
+| `firmware/rcp/` | radio build settings |
+| `docs/operations/hub-pi.md` | setup and recovery runbook |
+
+## Rejected
+- **Full OTBR first:** adds routing, NAT64 and mDNS that nothing here uses. It stays the fallback.
+- **Docker on the Pi:** adds layers to USB, TUN, the watchdog and recovery.
+- **A custom image or A/B OS:** too much for one Pi. A timed spare-card restore replaces it.
+- **Restoring the database on rollback:** it would lose acknowledged alerts and could change the arm mode.
+- **Holding commands until NTP syncs:** it would silently suppress alarms during an internet outage.
+
+## Stages and gates
+| Stage | Gate |
+|---|---|
+| 0 Groundwork | A dummy key can't enter a build context; versions are pinned |
+| 1 Hub and firmware fixes | Every injected storage failure retries to exactly one alarm (also ASan and UBSan) |
+| 2 Simulated Thread | Authenticated round trips survive 100 restarts and reconnects; otherwise try OTBR |
+| 3 Build and updates | A forced stop at every update step recovers; N-1 reads N's data |
+| 4 Pi without the radio | 20 power cuts; full card, clock steps, Wi-Fi loss, rollback and restore |
+| 5 Radio and sensors | One board, then three: alerts, outages, range, reconnects |
+| 6 Sensor updates | One canary, then three; 7-day soak (bench-ready, not alarm-ready) |
+| 7 Home | Trust changes drilled, RTC and siren fitted, another 7-day soak. Every sensor triggers the siren offline |
+
+## Open
+- Update approval key (security key or Touch ID), a second dev kit, the RTC and siren parts, sensor
+  Secure Boot, and phone access: owner decisions, none needed before stage 4.
+- Unproven: `ot-daemon` recovery, the fixed address across replugs, range near the Pi, reattach after long outages,
+  Thread OTA, SD-card behaviour in power cuts, and batch cost as the journal grows.

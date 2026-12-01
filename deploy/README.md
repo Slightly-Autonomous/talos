@@ -44,6 +44,8 @@ docker compose -f deploy/docker-compose.yml --profile supabase-sync up --build
 
 The worker pulls `/v1/journal` and `/v1/state` with a read-only token and upserts them into Supabase tables protected by row-level security (members read their own properties). Supabase never sends commands; remote control goes through the hub API.
 
+Keys never enter a build context: `.dockerignore` excludes them, and `deploy/tests/docker_context_test.sh` (also in CI) checks that with dummy files.
+
 ## 3. Railway
 
 Create two services from this repository and set each service's config-as-code path:
