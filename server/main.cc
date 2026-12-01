@@ -1,6 +1,8 @@
 // talos_hub: the local property hub process.
 //   talos_hub --config hub.yaml
 //   talos_hub hash-token <token>     # prints the SHA-256 to put in a config
+//   talos_hub check-data <hub.yaml> <scratch dir>   # can this build run on the stored data?
+//   talos_hub snapshot <hub.yaml> <new file>        # consistent copy of the live database
 #include <google/protobuf/util/json_util.h>
 
 #include <atomic>
@@ -17,13 +19,16 @@
 #include <thread>
 
 #include "server/auth.h"
+#include "server/build_info.h"
 #include "server/coap_server.h"
 #include "server/config.h"
+#include "server/data_check.h"
 #include "server/http_server.h"
 #include "server/hub_clock.h"
 #include "server/hub_service.h"
 #include "server/persistence/config_store.h"
 #include "server/persistence/firmware_store.h"
+#include "server/persistence/snapshot.h"
 #include "server/persistence/sqlite_journal.h"
 #include "server/release_signing.h"
 #include "server/sd_notify.h"
@@ -80,10 +85,42 @@ int main(int argc, char** argv) {
     std::printf("wrote %s (POST it to /v1/firmware/releases)\n", argv[8]);
     return 0;
   }
+  if (argc == 4 &&
+      (std::strcmp(argv[1], "check-data") == 0 || std::strcmp(argv[1], "snapshot") == 0)) {
+    auto cfg = load_config(argv[2]);
+    if (!cfg) {
+      std::fprintf(stderr, "config error [%s]: %s\n", cfg.error().code.c_str(),
+                   cfg.error().message.c_str());
+      return 2;
+    }
+    if (const char* env = std::getenv("TALOS_SQLITE_PATH")) cfg.value().sqlite_path = env;
+    const bool check = std::strcmp(argv[1], "check-data") == 0;
+    talos::Status st = talos::Status::Ok();
+    if (check) {
+      auto r = check_data(std::move(cfg).value(), argv[3]);
+      if (r) {
+        std::printf("ok build=%s journal_seq=%llu config_revision=%u\n", build_id(),
+                    static_cast<unsigned long long>(r.value().journal_seq),
+                    r.value().config_revision);
+      } else {
+        st = r.error();
+      }
+    } else {
+      st = snapshot_database(cfg.value().sqlite_path, argv[3]);
+    }
+    if (!st) {
+      std::fprintf(stderr, "%s failed [%s]: %s\n", argv[1], st.error().code.c_str(),
+                   st.error().message.c_str());
+      return 1;
+    }
+    return 0;
+  }
   if (argc != 3 || std::strcmp(argv[1], "--config") != 0) {
     std::fprintf(stderr,
                  "usage: talos_hub --config <hub.yaml>\n"
                  "       talos_hub hash-token <token>\n"
+                 "       talos_hub check-data <hub.yaml> <scratch dir>\n"
+                 "       talos_hub snapshot <hub.yaml> <new file>\n"
                  "       talos_hub keygen\n"
                  "       talos_hub sign-release <seed_file> <key_id> <board> <rev> <version> "
                  "<image> <out.json>\n");

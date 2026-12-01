@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <httplib.h>
 #include <netinet/in.h>
+#include <sqlite3.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -23,10 +24,12 @@
 #include "firmware/portable/hal.h"
 #include "server/auth.h"
 #include "server/config.h"
+#include "server/data_check.h"
 #include "server/http_server.h"
 #include "server/hub_service.h"
 #include "server/jwt.h"
 #include "server/persistence/config_store.h"
+#include "server/persistence/snapshot.h"
 #include "server/persistence/sqlite_journal.h"
 #include "server/sd_notify.h"
 
@@ -413,6 +416,93 @@ TEST_F(HttpE2E, HealthNamesTheBuildTheConfigAndWhatIsWrong) {
   hub.journal().fail = false;
   EXPECT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
   EXPECT_EQ(health().status(), "ok");
+}
+
+// The updater waits while a restart would interrupt something (ADR 0021).
+TEST_F(HttpE2E, HealthSaysWhatARestartWouldInterrupt) {
+  Hub hub(db, clock);
+  auto c = hub.client();
+  auto blockers = [&] {
+    const auto h = parse<api::HealthResponse>(c.Get("/v1/health")->body);
+    EXPECT_EQ(h.status(), "ok");  // a blocker is not a problem
+    return std::vector<std::string>(h.update_blockers().begin(), h.update_blockers().end());
+  };
+  EXPECT_TRUE(blockers().empty());
+  ASSERT_EQ(post(c, "/v1/arm", kOwnerToken, R"({"mode":"ARM_MODE_ARMED_AWAY"})")->status, 200);
+  ASSERT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
+  EXPECT_EQ(blockers(), std::vector<std::string>{"commands_active"});
+  clock.advance(60'000);  // its time to be sent has passed
+  hub.service().tick();
+  EXPECT_TRUE(blockers().empty());
+}
+
+// The hub is running, with entries still in the WAL: the check sees them, and
+// changes neither the live database nor the scratch folder.
+TEST_F(HttpE2E, DataCheckReadsTheLiveDatabaseWithoutChangingIt) {
+  const std::filesystem::path scratch = db + ".scratch";
+  std::filesystem::create_directory(scratch);
+  Hub hub(db, clock);
+  auto c = hub.client();
+  ASSERT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
+  const auto seq = hub.journal().last_seq();
+  const auto check = [&] {
+    return check_data(build_config(hub_config(db), ".").value(), scratch.string());
+  };
+  auto r = check();
+  ASSERT_TRUE(r.ok()) << r.error().message;
+  EXPECT_EQ(r.value().journal_seq, seq);
+  EXPECT_EQ(r.value().config_revision, 1u);
+  EXPECT_EQ(hub.journal().last_seq(), seq);
+  EXPECT_TRUE(std::filesystem::is_empty(scratch));
+  ASSERT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(2)))->status, 200);
+  EXPECT_EQ(check().value().journal_seq, hub.journal().last_seq());
+}
+
+TEST(DataCheck, RefusesWhatThisBuildCantReadAndCreatesNothing) {
+  const std::string path = temp_db();
+  const std::filesystem::path scratch = path + ".scratch";
+  std::filesystem::create_directory(scratch);
+  const auto check = [&] {
+    return check_data(build_config(hub_config(path), ".").value(), scratch.string());
+  };
+  EXPECT_EQ(check().error().code, "storage_error");  // a wrong path must not pass as empty
+  EXPECT_FALSE(std::filesystem::exists(path));
+
+  AtomicClock clock{1'800'000'000'000};
+  {
+    Hub hub(path, clock);
+    auto c = hub.client();
+    ASSERT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
+  }
+  ASSERT_TRUE(check().ok());
+  // What a newer build's kind of entry looks like to this one: no known event.
+  {
+    auto journal = SqliteJournal::open(path).value();
+    talos::v1::JournalEntry unknown;
+    unknown.set_journal_seq(journal->last_seq() + 1);
+    unknown.set_received_at_unix_ms(clock.now().unix_ms);
+    std::string bytes = unknown.SerializeAsString();
+    sqlite3* raw = nullptr;
+    ASSERT_EQ(sqlite3_open(path.c_str(), &raw), SQLITE_OK);
+    sqlite3_stmt* s = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(raw, "INSERT INTO journal VALUES (?, 0, 0, 'future', ?);", -1, &s,
+                                 nullptr),
+              SQLITE_OK);
+    sqlite3_bind_int64(s, 1, static_cast<sqlite3_int64>(unknown.journal_seq()));
+    sqlite3_bind_blob(s, 2, bytes.data(), static_cast<int>(bytes.size()), SQLITE_TRANSIENT);
+    ASSERT_EQ(sqlite3_step(s), SQLITE_DONE);
+    sqlite3_finalize(s);
+    sqlite3_close(raw);
+  }
+  EXPECT_FALSE(check().ok());
+  EXPECT_TRUE(std::filesystem::is_empty(scratch));
+  // A snapshot never replaces a file.
+  const std::string copy = path + ".copy";
+  EXPECT_TRUE(snapshot_database(path, copy));
+  EXPECT_EQ(std::filesystem::status(copy).permissions() & std::filesystem::perms::all,
+            std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+  EXPECT_FALSE(snapshot_database(path, copy));
+  EXPECT_TRUE(std::filesystem::exists(copy));
 }
 
 // The hub's clock moves back nine hours. A dead device's last report must not

@@ -1,0 +1,23 @@
+# /etc/talos/hub.yaml for the Pi hub (ADR 0021). Replace every <...>. Token hashes only, no tokens:
+#   talos_hub hash-token <token>
+# Property, rules and device ids come from the property's own files, never from this repository.
+role: HUB_ROLE_HUB
+listen_host: 127.0.0.1   # reach it with: ssh -L 8080:127.0.0.1:8080 <pi>
+port: 8080
+storage: {driver: STORAGE_DRIVER_SQLITE, sqlite_path: /var/lib/talos/journal.db}
+sync: {target: SYNC_TARGET_NONE}
+auth: AUTH_MODE_LOCAL
+property_file: /etc/talos/property.yaml
+freshness_max_age_ms: 900000
+utc_offset_minutes: <minutes from UTC, e.g. -480>
+tick_interval_ms: 250
+coap:
+  enabled: true
+  listen_host: "::"
+  port: 5683
+  interface: wpan0
+  device_keys_file: /etc/talos/secrets/device-keys.yaml
+  rate_per_second: 20
+  burst: 40
+principals:
+  - {id: owner, kind: PRINCIPAL_KIND_HUMAN, max_risk: RISK_CLASS_SECURITY_CRITICAL, token_sha256: <hash>}

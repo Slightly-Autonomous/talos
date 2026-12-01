@@ -1,0 +1,53 @@
+# The property hub (ADR 0021). It runs without the radio, the network or the firewall, and
+# reports what is missing: Wants=, never Requires=.
+[Unit]
+Description=Talos property hub
+Wants=talos-update-resolve.service talos-otd.service talos-thread.service nftables.service
+After=talos-update-resolve.service nftables.service local-fs.target
+RequiresMountsFor=/var/lib/talos /opt/talos
+# Never stop trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/opt/talos/current/talos_hub --config /etc/talos/hub.yaml
+User=talos
+Group=talos
+StateDirectory=talos
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=2
+# The hub checks its whole journal before it says READY.
+TimeoutStartSec=300
+TimeoutStopSec=30
+WatchdogSec=60
+# When memory runs out, anything else goes first.
+OOMScoreAdjust=-900
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

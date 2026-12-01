@@ -228,7 +228,10 @@ TEST(CoapIngress, SignedOtaCampaignUpdatesTheNodeEndToEnd) {
   api::CampaignRequest c;
   c.set_device_id("node-12");
   c.set_version(2);
+  EXPECT_EQ(f.hub->health().update_blockers_size(), 0);
   ASSERT_TRUE(f.hub->start_campaign(PrincipalId("owner"), c).ok());
+  ASSERT_EQ(f.hub->health().update_blockers_size(), 1);
+  EXPECT_EQ(f.hub->health().update_blockers(0), "sensor_update_active");
   // Offer arrives on the next contact (heartbeat), then chunks stream over real UDP. Wait on
   // the outcome: under ASan the hub thread answers slower than virtual time runs, and the
   // node's retries stretch the download past any fixed tick budget (7'000 ticks failed in CI).
@@ -243,6 +246,7 @@ TEST(CoapIngress, SignedOtaCampaignUpdatesTheNodeEndToEnd) {
   pump_until(f, n, 2000,
              [&] { return f.hub->campaign(DeviceId("node-12")).value().state() == "done"; });
   EXPECT_EQ(f.hub->campaign(DeviceId("node-12")).value().state(), "done");
+  EXPECT_EQ(f.hub->health().update_blockers_size(), 0);
   EXPECT_GT(f.hub->metrics().ota_chunks_sent.load(), 0u);
 }
 

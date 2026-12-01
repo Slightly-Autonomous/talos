@@ -47,6 +47,9 @@ message HealthResponse {
   // journal_uncertain, disk_low, config_not_applied, coap_not_receiving,
   // clock_untrusted, journal_ahead_of_clock, radio_interface_missing.
   repeated string problems = 8;
+  // Why restarting the hub now would interrupt something (public, stable
+  // codes): commands_active, sensor_update_active. The updater waits for none.
+  repeated string update_blockers = 9;
 }
 
 message CapabilityView {

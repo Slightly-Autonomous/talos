@@ -52,6 +52,7 @@ jobs:
           # Vision Node agent and SD-card provisioning, including the agent against the real hub.
           (cd firmware/vision_node && python3 -m unittest discover -s tests -t . -v)
           (cd deploy/hub-pi/thread && python3 -m unittest discover -s tests -t . -v)
+          (cd deploy/hub-pi/update && python3 -m unittest discover -s tests -t . -v)
       - name: Upload scenario traces
         if: failure()
         uses: actions/upload-artifact@v7
@@ -222,6 +223,8 @@ jobs:
           docker compose -f deploy/docker-compose.yml --profile observability config --quiet
       - name: No keys in a Docker build context
         run: deploy/tests/docker_context_test.sh
+      - name: Pi hub services and firewall
+        run: deploy/tests/hub_pi_files_test.sh --linux
       - name: Build images
         if: github.event_name == 'push'
         run: |

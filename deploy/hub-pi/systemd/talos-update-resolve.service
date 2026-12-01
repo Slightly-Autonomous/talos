@@ -1,0 +1,14 @@
+# Puts the old release back if the power was cut during an update, before the hub starts.
+[Unit]
+Description=Talos: undo an unfinished update
+Before=talos-hub.service
+RequiresMountsFor=/var/lib/talos-update /opt/talos
+ConditionPathExists=/var/lib/talos-update/pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/talos/talos_update.py resolve
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

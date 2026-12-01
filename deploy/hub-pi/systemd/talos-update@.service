@@ -1,0 +1,13 @@
+# systemctl start talos-update@<commit>: switch to a staged release. If the updater is killed or
+# fails part-way, ExecStopPost puts the old one back without waiting for a reboot.
+[Unit]
+Description=Talos: switch to release %i
+After=talos-hub.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/talos/talos_update.py apply %i
+ExecStopPost=/usr/bin/python3 -I /usr/local/lib/talos/talos_update.py resolve --restart-hub
+# The data check, the restart and the health watch.
+TimeoutStartSec=1200
+TimeoutStopSec=300

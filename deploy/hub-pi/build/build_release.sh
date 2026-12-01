@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds the hub's Pi release from a commit, in a pinned Debian Trixie container (ADR 0021).
 #   build_release.sh [--no-tests] [commit]     # default: HEAD
-# Output: out/<commit>/talos_hub, udp_node (simulation only) and SHA256SUMS. Only committed files
-# reach the container, so keys and uncommitted work can't get into a release.
+# Output in out/<commit>/: release/ (exactly what talos_update.py accepts: talos_hub, SHA256SUMS) and
+# sim/ (udp_node, for tools/thread_sim). Only committed files reach the container, so keys and
+# uncommitted work can't get into a release.
 # Uses the Docker image talos-hub-build and the volume talos-hub-build-cache.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -40,17 +41,19 @@ git -C "$root" archive "$commit" | docker run --rm -i --platform linux/arm64 \
     if [ "$TESTS" = 1 ]; then
       bazel --output_user_root=/cache/bazel test "${flags[@]}" //...
     fi
-    cp bazel-bin/server/talos_hub bazel-bin/firmware/sim/udp_node /out/
-    cd /out
+    mkdir /out/release /out/sim
+    cp bazel-bin/server/talos_hub /out/release/
+    cp bazel-bin/firmware/sim/udp_node /out/sim/
+    cd /out/release
     grep -qaF "$COMMIT" talos_hub || { echo "the build id is not in talos_hub"; exit 1; }
-    sha256sum talos_hub udp_node > SHA256SUMS
-    tar -c talos_hub udp_node SHA256SUMS >&3
+    sha256sum talos_hub > SHA256SUMS
+    tar -c -C /out release sim >&3
   ' > "$partial/out.tar"
 
 mkdir "$partial/files"
 tar -x -f "$partial/out.tar" -C "$partial/files"
-(cd "$partial/files" && shasum -a 256 -c SHA256SUMS)
-[ "$tests" = 1 ] || echo "NOT TESTED: for simulation only, never deploy" > "$partial/files/UNTESTED"
+(cd "$partial/files/release" && shasum -a 256 -c SHA256SUMS)
+[ "$tests" = 1 ] || echo "NOT TESTED: for simulation only, never deploy" > "$partial/files/release/UNTESTED"
 mkdir -p "$(dirname "$out")"
 rm -rf "$out"
 mv "$partial/files" "$out"

@@ -8,6 +8,7 @@ cc_library(
         "build_info.cc",
         "coap_server.cc",
         "config.cc",
+        "data_check.cc",
         "device_registry.cc",
         "hub_clock.cc",
         "http_server.cc",
@@ -22,6 +23,7 @@ cc_library(
         "build_info.h",
         "coap_server.h",
         "config.h",
+        "data_check.h",
         "device_registry.h",
         "hub_clock.h",
         "http_server.h",
@@ -82,6 +84,7 @@ cc_test(
         "@cpp-httplib",
         "@googletest//:gtest_main",
         "@protobuf//:json_util",
+        "@sqlite3",
     ],
 )
 

@@ -6,11 +6,13 @@ cc_library(
     srcs = [
         "config_store.cc",
         "firmware_store.cc",
+        "snapshot.cc",
         "sqlite_journal.cc",
     ],
     hdrs = [
         "config_store.h",
         "firmware_store.h",
+        "snapshot.h",
         "sqlite_journal.h",
     ],
     copts = TALOS_PROTO_COPTS,

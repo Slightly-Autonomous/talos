@@ -318,6 +318,13 @@ api::HealthResponse HubService::health() const {
   }
   if (config_fault_) h.add_problems("config_not_applied");
   h.set_status(h.problems().empty() ? "ok" : "degraded");
+  if (engine_->has_active_commands()) h.add_update_blockers("commands_active");
+  // Campaigns live only in memory: a restart would forget them.
+  for (const auto& [device, c] : campaigns_) {
+    if (c.state == "done" || c.state == "failed" || c.state == "rolled_back") continue;
+    h.add_update_blockers("sensor_update_active");
+    break;
+  }
   h.set_version("0.3.0");
   h.set_build_id(build_id());
   h.set_config_revision(engine_->state().config_revision);

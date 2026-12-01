@@ -1,0 +1,41 @@
+# OpenThread's host, driving the radio. It EXITS when the radio is missing or unplugged (exit code 5
+# in simulation) and doesn't retry. systemd's default limit on quick restarts would then leave Thread
+# down for good, so the limit is off. The pause lets the radio settle: in simulation, restarting
+# with no pause made the next start fail too.
+[Unit]
+Description=Talos Thread radio (ot-daemon)
+StartLimitIntervalSec=0
+
+[Service]
+# RADIO_URL, e.g. spinel+hdlc+uart:///dev/serial/by-id/<the radio>?uart-baudrate=<rate>
+EnvironmentFile=/etc/talos/thread.env
+ExecStart=/opt/talos-thread/current/ot-daemon -I wpan0 --data-path /var/lib/talos-thread --settings-file talos ${RADIO_URL}
+StateDirectory=talos-thread
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+DeviceAllow=char-ttyACM rw
+DeviceAllow=char-ttyUSB rw
+
+[Install]
+WantedBy=multi-user.target

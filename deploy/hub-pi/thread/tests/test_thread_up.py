@@ -203,6 +203,27 @@ class CommandLine(unittest.TestCase):
             code = up.main(["--dataset", str(self.file), "--wait", "0", *args])
         return code, out.getvalue() + err.getvalue()
 
+    def test_watch_restores_after_each_restart_and_only_logs_news(self):
+        class Stop(Exception):
+            pass
+        results = [["dataset", "address"], [], [], up.NotReady("no answer"), up.NotReady("no answer"),
+                   ["address"], up.Fault("a DIFFERENT network"), up.Fault("a DIFFERENT network"), []]
+        said, slept = [], []
+
+        def attempt():
+            if not results:
+                raise Stop
+            result = results.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with self.assertRaises(Stop):
+            up.watch(attempt, 5, sleep=slept.append, say=said.append)
+        self.assertEqual(said, ["restored: dataset, address", "thread up", "thread not up: no answer",
+                                "restored: address", "thread up",
+                                "THREAD FAULT: a DIFFERENT network", "thread up"])
+        self.assertEqual(slept, [5] * 9)
+
     def test_exit_codes(self):
         self.assertEqual(self.main("--print-address"), (0, ADDRESS + "\n"))
         self.assertEqual(self.main("--socket", str(self.dir / "absent"))[0], 1)

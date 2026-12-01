@@ -2,9 +2,10 @@
 """Brings the Pi hub's Thread network up after every ot-daemon start (ADR 0021).
 
 ot-daemon does not attach by itself, and forgets addresses added to it. This helper is idempotent: it
-runs after each daemon start and periodically, and changes only what is missing.
+changes only what is missing. On the Pi it runs with --watch, so it catches every daemon restart.
 
-    talos_thread_up.py --dataset /etc/talos/secrets/thread-dataset.hex [--check]
+    talos_thread_up.py --dataset /etc/talos/secrets/thread-dataset.hex --watch 5
+    talos_thread_up.py --dataset FILE [--check]
     talos_thread_up.py --dataset FILE --print-address
 
 1. Wait for ot-daemon's control socket. This needs root: the socket is the daemon's, and gives
@@ -248,6 +249,28 @@ def bring_up(ctl: Callable[[str], list[str]], linux: Linux, wanted: bytes, *,
     return changed
 
 
+def watch(attempt: Callable[[], list[str]], every_s: float, *,
+          sleep: Callable[[float], None] = time.sleep,
+          say: Callable[[str], None] = lambda m: print(m, flush=True)) -> None:
+    """Keeps Thread up for good: ot-daemon forgets the hub's address whenever it restarts. A fault
+    is kept under watch too, so fixing it needs no restart. Only news is logged."""
+    last = None
+    while True:
+        try:
+            changed = attempt()
+            news = "thread up"
+            if changed:
+                say(f"restored: {', '.join(changed)}")
+        except NotReady as e:
+            news = f"thread not up: {e}"
+        except Fault as e:
+            news = f"THREAD FAULT: {e}"
+        if news != last:
+            say(news)
+            last = news
+        sleep(every_s)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Bring the hub's Thread network up.")
     ap.add_argument("--dataset", required=True, type=pathlib.Path)
@@ -255,6 +278,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--socket", default="", help="ot-daemon's socket (default: from --interface)")
     ap.add_argument("--wait", type=float, default=60, help="seconds to wait for each step")
     ap.add_argument("--check", action="store_true", help="only report; change nothing")
+    ap.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="keep running, checking this often (how systemd runs it)")
     ap.add_argument("--print-address", action="store_true",
                     help="print the hub's address for this dataset (for provisioning nodes)")
     a = ap.parse_args(argv)
@@ -266,8 +291,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         if a.print_address:
             print(hub_address(wanted))
             return 0
-        changed = bring_up(Daemon(a.interface, socket_path=a.socket),
-                           Linux(a.interface), wanted, check=a.check, wait_s=a.wait)
+
+        def attempt() -> list[str]:
+            return bring_up(Daemon(a.interface, socket_path=a.socket), Linux(a.interface), wanted,
+                            check=a.check, wait_s=a.wait)
+
+        if a.watch is not None:
+            watch(attempt, a.watch)
+        changed = attempt()
         print("thread up" + (f" (restored: {', '.join(changed)})" if changed else ""))
         return 0
     except NotReady as e:

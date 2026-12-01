@@ -3,9 +3,11 @@
 ARG BUILD_IMAGE
 FROM ${BUILD_IMAGE}
 LABEL org.talos.purpose="hub-build"
+# clang, not GCC: Trixie's GCC 14.2.0-19 crashes (internal compiler error, arm64) on any googletest
+# TEST_P, so it can't build all the tests. One compiler builds both the tests and the release.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl git perl python3 \
+      build-essential ca-certificates clang curl git lld perl python3 \
  && rm -rf /var/lib/apt/lists/*
 ARG BAZELISK_VERSION
 ARG BAZELISK_SHA256_ARM64
@@ -19,5 +21,6 @@ RUN arch="$(dpkg --print-architecture)" \
 # The same user as the named cache volume's files; builds don't run as root.
 RUN useradd --create-home --uid 10002 build \
  && install -d -o build -g build /cache /src /out
+ENV CC=clang CXX=clang++
 USER build
 WORKDIR /src
