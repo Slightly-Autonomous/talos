@@ -21,3 +21,9 @@ BUILD_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a
 BAZELISK_VERSION=v1.27.0
 BAZELISK_SHA256_ARM64=bb608519a440d45d10304eb684a73a2b6bb7699c5b0e5434361661b25f113a5d
 BAZELISK_SHA256_AMD64=e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
+
+# The hub release that new builds must be able to roll back to. CI has its check-data read
+# everything a new build can store. Update it with each deploy, to the release that was replaced
+# (or, on the first deploy, the one installed). Nothing is deployed yet: 2d893da is the first
+# tested release build with check-data.
+PREVIOUS_HUB_RELEASE=2d893da1c60d31d91ea00e8843205fd02e1c8b07

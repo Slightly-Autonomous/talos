@@ -134,6 +134,31 @@ the software work. The review found faults in today's hub and firmware that matt
   - Failed authentication has one budget per /64 and interface, so an attacker can't get more by changing
     addresses. All mesh nodes share a /64, so replays keep one budget per address.
 
+- **Thread start-up (2026-11-30, simulated radio only):**
+  - `talos_thread_up.py --watch` keeps Thread up and restores the address in Linux after each `ot-daemon` restart.
+  - `lifecycle.py`: 100 of 100 restarts (SIGKILL and SIGTERM in turn) recovered, the slowest in 18.1 s, with no
+    unplanned exits. `ot-daemon` **exits** (code 5) on a radio error at start-up and doesn't retry, so its unit
+    restarts it without a limit, after a pause. With no pause, the next start failed in simulation.
+  - `roundtrip.py`: the real firmware code, as a sleepy child in a second container, reports to the real
+    `talos_hub` through faults. A 5-fault run passed (12 of 12 door events once, in order). **The 100-fault
+    run and the OTNS outage runs are still to do, so the stage 2 gate is open.** The sensor's `ot-daemon` is
+    an FTD build acting as a sleepy child; the real MTD firmware and a real radio need hardware.
+- **Build and updates (2026-11-30; nothing has run on a Pi):**
+  - `build_release.sh` builds and tests in the pinned container, from `git archive`. It uses **clang**: Trixie's
+    GCC 14.2.0-19 crashes on googletest's `TEST_P` (arm64), and one compiler must build both tests and release.
+  - `talos_update.py`: `stage`, `apply`, `resolve`. Tests cut the power before every step of an update, and again
+    before every step of its recovery. `resolve` also runs when the updater is killed (`ExecStopPost`).
+  - `talos_hub check-data` runs the hub's core on a private copy of the live database. The updater asks the new
+    build before switching. Going back is an ordinary `apply`, so it passes the same check. A journal entry of
+    an unknown kind stops an older hub from starting, so this matters.
+  - CI writes every kind of stored data and has `PREVIOUS_HUB_RELEASE` read it. A new kind without a sample
+    doesn't compile. Nothing is deployed yet, so that release is the first build with `check-data`.
+  - Health lists `update_blockers` (`commands_active`, `sensor_update_active`). The updater refuses while there
+    is one. The check comes just before the switch, so a command can still arrive in between; it is journaled
+    and survives the restart.
+  - `hubctl`: deploy, rollback, status and logs. Still to do: setup, backup and restore, the reserve file, the
+    `ot-daemon` build for the Pi and the runbook. The stage 3 gate is open.
+
 ## Sensor updates: not implemented on real boards
 Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working
 flash, and REQ-004 said `verified_sim`, which hid that the ESP32-H2 `Flash` adapter is a stub (ADR 0013).

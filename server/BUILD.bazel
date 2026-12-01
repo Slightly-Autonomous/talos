@@ -60,6 +60,18 @@ cc_binary(
     deps = [":server"],
 )
 
+# Every kind of stored data, for the previous release to read (ADR 0021).
+cc_binary(
+    name = "write_sample_data",
+    testonly = True,
+    srcs = ["write_sample_data.cc"],
+    copts = TALOS_PROTO_COPTS,
+    deps = [
+        ":server",
+        "//core/testing:fixtures",
+    ],
+)
+
 cc_test(
     name = "hub_clock_test",
     size = "small",

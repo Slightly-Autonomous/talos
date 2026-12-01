@@ -402,3 +402,21 @@ requirements:
     test: //server:coap_test (CoapIngressV6.*), //server:server_test (dev-mode listener check)
     severity: critical
     status: verified_sim
+  - id: REQ-066
+    statement: After any stop of the Thread service, the hub's network and fixed address come back without help, a different stored network is never overwritten, and alerts raised meanwhile are recorded exactly once, in order
+    subsystem: deploy.hub_pi.thread
+    test: "deploy/hub-pi/thread/tests; tools/thread_sim/lifecycle.py (100 of 100 restarts, local) and roundtrip.py (5 faults, local; the 100-fault gate is open); real radio pending hardware"
+    severity: critical
+    status: implemented
+  - id: REQ-067
+    statement: A hub update stopped at any step, by a power cut or a killed updater, leaves one whole release installed and the database untouched; a release that isn't healthy is undone; an update is refused if the new release can't run on the stored data, skipped its tests, or would interrupt a command or a sensor update
+    subsystem: deploy.hub_pi.update
+    test: "deploy/hub-pi/update/tests, tools/hubctl/tests, //server:server_test (DataCheck.*, DataCheckReadsTheLiveDatabaseWithoutChangingIt, HealthSaysWhatARestartWouldInterrupt), deploy/tests/hub_pi_files_test.sh; simulated files and services, Pi pending"
+    severity: critical
+    status: verified_sim
+  - id: REQ-068
+    statement: The previous hub release can run on everything a new build can store
+    subsystem: server.persistence
+    test: deploy/tests/previous_release_test.sh (CI), //server:write_sample_data (compile-time coverage of every stored kind)
+    severity: critical
+    status: verified_sim
