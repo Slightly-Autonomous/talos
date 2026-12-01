@@ -118,8 +118,7 @@ the software work. The review found faults in today's hub and firmware that matt
   - **Reattach:** OpenThread's attach backoff is capped at 60 s (default 20 min) with 5 s of jitter, through
     ESP-IDF's custom header (`firmware/esp_idf/openthread/`). On each detached-to-attached edge the node
     sends its waiting events at once, at most every 10 s; in an outage that is one probe with its most
-    important event. The battery cost and real reattach times need the bench, and OTNS
-    runs with the hub's router down are stage 2 work.
+    important event. The battery cost and real reattach times need the bench.
   - **Download:** a node whose download stalls sends a *new* progress report after 5 s, then at doubling intervals
     up to 40 s (a resend is a replay to the hub). It stays awake only for 120 s after progress in this boot, and
     the next offer resumes it. An unfinished download used to keep it awake for good. Campaigns
@@ -142,9 +141,16 @@ the software work. The review found faults in today's hub and firmware that matt
   - `roundtrip.py`: the real firmware code, as a sleepy child in a second container, reports to the real
     `talos_hub` through faults. **100 of 100 faults passed:** all 202 door events were recorded once and in order,
     with no unplanned exits (Thread killed or stopped, radio process killed, hub killed, sensor's Thread
-    restarted; slowest recovery 39.8 s). These runs use a Debug `ot-daemon`; the Pi's Release build and the
-    5, 30 and 70 minute outages are still to run. The sensor's `ot-daemon` is
+    restarted; slowest recovery 39.8 s). These runs use a Debug `ot-daemon`. The Pi's Release build (`build_otd.sh`) has passed 5 faults; its 100-fault
+    and 100-restart runs are in progress. The sensor's `ot-daemon` is
     an FTD build acting as a sleepy child; the real MTD firmware and a real radio need hardware.
+  - **Outages of the hub's router (OTNS, `tools/otns/hub_outage.py`):** after 5, 30 and 70 minutes down, 15 of 15
+    runs reconnected every sensor that had the firmware's settings. The slowest took 48, 78 and 66 s from the
+    radio's return, including the router's 15 s restart (`hardware/results/otns-hub-outage.md`). Sensors with
+    OpenThread's defaults took about 250–309 s. Those times barely vary between runs despite the random jitter,
+    which is unexplained, so they are only a rough comparison. OTNS uses its own OpenThread commit, not ESP-IDF's.
+    Real reattach times and the battery cost need the bench.
+
 - **Build and updates (2026-11-30; nothing has run on a Pi):**
   - `build_release.sh` builds and tests in the pinned container, from `git archive`. It uses **clang**: Trixie's
     GCC 14.2.0-19 crashes on googletest's `TEST_P` (arm64), and one compiler must build both tests and release.
@@ -160,8 +166,8 @@ the software work. The review found faults in today's hub and firmware that matt
     and survives the restart.
   - `hubctl`: bootstrap, deploy, rollback, status, logs and backup; `install.sh` sets up the Pi without replacing
     anything in `/etc/talos`. Backups are encrypted on the Pi. A 256 MiB reserve is released below 128 MiB free.
-  - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. Still to do: run the
-    Release `ot-daemon` through the simulation (the runs above use a Debug build), and a real `age` round trip. The
+  - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. Still to do: finish
+    the Release `ot-daemon` runs, and a real `age` round trip. The
     stage 3 gate also needs these.
 
 ## Sensor updates: not implemented on real boards

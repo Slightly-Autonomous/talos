@@ -31,3 +31,9 @@ like the router, not part of CI.
   sim tests cover those.
 - Real radio conditions: walls, the housing and metal door frames. Bench: Thread range, plus the
   antenna in the housing.
+
+## Outages of the hub's router
+`hub_outage.py` turns the hub's Thread router (the only one, as on the Pi) off for 5, 30 and 70 minutes, and
+measures how soon sleepy sensors reconnect, with the firmware's OpenThread settings and with the defaults.
+`build_node.sh` builds the node with the firmware's settings first. The commands are in the script's
+docstring, and the results in `hardware/results/otns-hub-outage.md`.
