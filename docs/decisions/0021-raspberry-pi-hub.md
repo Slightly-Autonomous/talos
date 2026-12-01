@@ -140,8 +140,10 @@ the software work. The review found faults in today's hub and firmware that matt
     unplanned exits. `ot-daemon` **exits** (code 5) on a radio error at start-up and doesn't retry, so its unit
     restarts it without a limit, after a pause. With no pause, the next start failed in simulation.
   - `roundtrip.py`: the real firmware code, as a sleepy child in a second container, reports to the real
-    `talos_hub` through faults. A 5-fault run passed (12 of 12 door events once, in order). **The 100-fault
-    run and the OTNS outage runs are still to do, so the stage 2 gate is open.** The sensor's `ot-daemon` is
+    `talos_hub` through faults. **100 of 100 faults passed:** all 202 door events were recorded once and in order,
+    with no unplanned exits (Thread killed or stopped, radio process killed, hub killed, sensor's Thread
+    restarted; slowest recovery 39.8 s). These runs use a Debug `ot-daemon`; the Pi's Release build and the
+    5, 30 and 70 minute outages are still to run. The sensor's `ot-daemon` is
     an FTD build acting as a sleepy child; the real MTD firmware and a real radio need hardware.
 - **Build and updates (2026-11-30; nothing has run on a Pi):**
   - `build_release.sh` builds and tests in the pinned container, from `git archive`. It uses **clang**: Trixie's
@@ -160,7 +162,7 @@ the software work. The review found faults in today's hub and firmware that matt
     anything in `/etc/talos`. Backups are encrypted on the Pi. A 256 MiB reserve is released below 128 MiB free.
   - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. Still to do: run the
     Release `ot-daemon` through the simulation (the runs above use a Debug build), and a real `age` round trip. The
-    stage 3 gate is open until the 100-fault run and these pass.
+    stage 3 gate also needs these.
 
 ## Sensor updates: not implemented on real boards
 Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working
