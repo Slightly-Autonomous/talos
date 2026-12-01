@@ -167,7 +167,9 @@ the software work. The review found faults in today's hub and firmware that matt
   - `hubctl`: bootstrap, deploy, rollback, status, logs and backup; `install.sh` sets up the Pi without replacing
     anything in `/etc/talos`. Backups are encrypted on the Pi. A 256 MiB reserve is released below 128 MiB free.
   - Restoring is a manual owner procedure (`docs/operations/hub-pi.md`), not a command. The stage 3 gate
-    passed in simulation. Still to do: a backup and restore with the real `age` (so far a stand-in).
+    passed in simulation. `tools/backup_test` backs up a running
+    hub with the real `age` and restores it onto an empty setup, in a container (2026-11-30). A wrong key, a cut-off
+    backup and a changed one are all refused. A restore on a Pi is stage 4 work.
 
 ## Sensor updates: not implemented on real boards
 Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working
