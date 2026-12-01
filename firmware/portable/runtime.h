@@ -107,7 +107,7 @@ class NodeRuntime final : public IEventSink {
   static constexpr std::uint32_t kMountAfterImpactMs = 2'000;
 
   explicit NodeRuntime(Platform& p, IWatchdog* watchdog = nullptr, ISleep* sleep = nullptr)
-      : p_(p), ota_(p, watchdog), watchdog_(watchdog), sleep_(sleep) {}
+      : p_(p), ota_(p.clock, p.store, p.flash, watchdog), watchdog_(watchdog), sleep_(sleep) {}
 
   void boot();
   void on_interrupt() { awake_ = true; }

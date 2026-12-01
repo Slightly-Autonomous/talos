@@ -32,6 +32,8 @@ web/playwright-report/
 firmware/esp_idf/build/
 firmware/esp_idf/build_tl_sn_001/
 firmware/esp_idf/build_production/
+firmware/esp_idf_recovery/build/
+firmware/esp_idf_recovery/build_production/
 # Secure Boot signing keys and flash-encryption keys are the owner's, kept offline (provisioning.md).
 *.pem
 secure_boot_signing_key*

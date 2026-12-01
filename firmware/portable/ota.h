@@ -51,7 +51,9 @@ struct BootDecision {
 
 class Ota {
  public:
-  explicit Ota(Platform& p, IWatchdog* watchdog = nullptr) : p_(p), watchdog_(watchdog) {}
+  // Only what an update needs, so the recovery program can use it without the sensors.
+  Ota(IClock& clock, IStore& store, IFlash& flash, IWatchdog* watchdog = nullptr)
+      : clock_(clock), store_(store), flash_(flash), watchdog_(watchdog) {}
 
   // Bootloader step: loads the record, decides which slot runs, persists.
   BootDecision boot();
@@ -84,7 +86,9 @@ class Ota {
     if (watchdog_) watchdog_->feed();
   }
 
-  Platform& p_;
+  IClock& clock_;
+  IStore& store_;
+  IFlash& flash_;
   IWatchdog* watchdog_ = nullptr;
   OtaRecord rec_;
   std::uint32_t running_version_ = 1;

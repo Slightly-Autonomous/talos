@@ -190,6 +190,23 @@ jobs:
           idf.py build
           ls -l build/*.bin
           grep -q '^CONFIG_OPENTHREAD_HEADER_CUSTOM=y' sdkconfig  # the 1-minute reattach cap
+      - name: Measure the recovery program (ADR 0021 stage 1d; nothing installs it yet)
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd firmware/esp_idf_recovery
+          node=../esp_idf
+          idf.py -B build -D SDKCONFIG=build/sdkconfig \
+            -D SDKCONFIG_DEFAULTS="$node/sdkconfig.defaults;sdkconfig.recovery" set-target esp32h2 build
+          idf.py -B build_production -D SDKCONFIG=build_production/sdkconfig \
+            -D SDKCONFIG_DEFAULTS="$node/sdkconfig.defaults;$node/sdkconfig.production;sdkconfig.recovery;sdkconfig.recovery_production" \
+            set-target esp32h2 build
+          for b in build build_production; do
+            grep -q '^CONFIG_COMPILER_OPTIMIZATION_SIZE=y' "$b/sdkconfig"
+            grep -q '^CONFIG_OPENTHREAD_HEADER_CUSTOM=y' "$b/sdkconfig"
+            echo "RECOVERY SIZE $b: $(stat -c %s "$b/talos_recovery.bin") bytes"
+          done
+          grep -q '^CONFIG_SECURE_BOOT=y' build_production/sdkconfig
       - name: Build the production security profile (compile only; unsigned, no key, burns nothing)
         shell: bash
         run: |

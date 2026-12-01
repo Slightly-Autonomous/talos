@@ -1,0 +1,6 @@
+# Layered on the node's settings (../esp_idf/sdkconfig.defaults), so radio, storage and
+# security behave the same. Only what makes it smaller changes.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../esp_idf/partitions.csv"
+CONFIG_OPENTHREAD_CUSTOM_HEADER_PATH="../esp_idf/openthread"
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
