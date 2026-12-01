@@ -444,6 +444,17 @@ TEST(CoapIngress, StorageFailureIsNotAckedOrCachedAndRetryAlarms) {
   EXPECT_GE(failures, 4);
 }
 
+TEST(CoapIngress, OnlyARunningReceiveLoopIsHealthy) {
+  Fixture f;
+  EXPECT_TRUE(f.coap->alive());  // silence from the radio is fine
+  EXPECT_EQ(f.coap->problem(), std::nullopt);
+  f.coap->stop();
+  EXPECT_FALSE(f.coap->alive());
+  EXPECT_EQ(f.coap->problem(), std::optional<std::string>("coap_not_receiving"));
+  CoapServer never_started(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1, 1);
+  EXPECT_FALSE(never_started.alive());
+}
+
 // One event of a frame can't be stored: none is ACKed, and the retry stores
 // only what was missing.
 TEST(CoapIngress, MixedFrameFailureRetriesSafely) {

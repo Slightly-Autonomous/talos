@@ -180,6 +180,19 @@ bool DeviceRegistry::unjournaled_is_new(const DeviceId& device, const fw::Device
   return !(seen.size() >= kSeenPerDevice && pos < *seen.begin());
 }
 
+void DeviceRegistry::shift_times(Millis step) {
+  auto shift = [&](std::optional<Timestamp>& t) {
+    if (t) t = *t + step;
+  };
+  for (auto& [id, t] : devices_) {
+    shift(t.last_seen);
+    shift(t.last_test_report);
+    shift(t.commission_requested);
+    for (auto& [at, count] : t.console_refusals) at = at + step;
+  }
+  for (auto& [id, a] : anomalies_) shift(a.last);
+}
+
 void DeviceRegistry::note_behind(const DeviceId& device, Timestamp at) {
   auto& a = anomalies_[device];
   ++a.behind;

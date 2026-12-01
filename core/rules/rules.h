@@ -62,7 +62,10 @@ struct Rule {
 
 struct RuleContext {
   ArmMode mode = ArmMode::kDisarmed;
-  std::uint16_t local_minute_of_day = 0;
+  // Empty while the hub's time can't be trusted. A scheduled rule limited to
+  // armed modes (a security rule) then runs whatever the hour, because a wrong
+  // clock must not silence it. Any other scheduled rule does not run.
+  std::optional<std::uint16_t> local_minute_of_day = 0;
 };
 
 struct Intent {

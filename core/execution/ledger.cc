@@ -157,6 +157,17 @@ std::vector<CommandTransition> CommandLedger::tick(Timestamp now) const {
   return out;
 }
 
+std::vector<CommandTransition> CommandLedger::expire_accepted(Timestamp now,
+                                                              const std::string& reason) const {
+  std::vector<CommandTransition> out;
+  for (const auto& [id, rec] : records_) {
+    if (rec.status == CommandStatus::kAccepted) {
+      out.push_back(make(id, CommandStatus::kExpired, now, reason));
+    }
+  }
+  return out;
+}
+
 Result<std::vector<CommandTransition>> CommandLedger::cancel(const CommandId& id,
                                                              Timestamp now) const {
   const CommandRecord* rec = find(id);

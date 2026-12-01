@@ -44,6 +44,8 @@ std::string Metrics::prometheus() const {
   counter("talos_journal_append_failures_total",
           "Journal batches that could not be stored (nothing of them was kept).", "",
           journal_append_failures);
+  counter("talos_coap_receive_errors_total", "Errors reading the device socket.", "",
+          coap_receive_errors);
   counter("talos_rule_errors_total",
           "Accepted observations with a rule whose command could not be recorded.", "",
           rule_errors);

@@ -8,21 +8,25 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 
 #include "server/auth.h"
 #include "server/coap_server.h"
 #include "server/config.h"
 #include "server/http_server.h"
+#include "server/hub_clock.h"
 #include "server/hub_service.h"
 #include "server/persistence/config_store.h"
 #include "server/persistence/firmware_store.h"
 #include "server/persistence/sqlite_journal.h"
 #include "server/release_signing.h"
-#include "server/system_clock.h"
+#include "server/sd_notify.h"
 
 namespace {
 // Signal handlers may only touch lock-free atomics; the ticker thread sees
@@ -119,8 +123,14 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  SystemClock clock;
   const std::string sqlite_path = cfg.value().sqlite_path;
+  talos::Timestamp journal_head{0};
+  if (const auto last = journal.value()->last_seq(); last > 0) {
+    const auto entry = journal.value()->read(last - 1, 1);
+    if (!entry.empty()) journal_head = entry.front().received_at;
+  }
+  talos::server::HubClock clock(talos::server::system_clock_sources(), sqlite_path + ".clock",
+                                journal_head);
   auto store = SqliteConfigStore::open(sqlite_path);
   if (!store) {
     std::fprintf(stderr, "config store error [%s]: %s\n", store.error().code.c_str(),
@@ -135,7 +145,20 @@ int main(int argc, char** argv) {
   const std::string base_dir = cfg.value().base_dir;
   const talos::Property property = cfg.value().engine.property;
   HubService hub(std::move(cfg).value(), std::move(journal).value(), clock,
-                 std::move(store).value(), std::move(firmware).value());
+                 std::move(store).value(), std::move(firmware).value(),
+                 [&clock] { return clock.trusted(); });
+  if (!clock.resumed() && !clock.trusted()) {
+    std::fprintf(stderr,
+                 "the clock is not synchronised after a reboot: waiting commands expire and "
+                 "maintenance ends\n");
+    // Serving without it could send a command hours late. A full disk lands
+    // here too; the supervisor tries again.
+    if (talos::Status st = hub.recover_from_untrusted_boot(); !st) {
+      std::fprintf(stderr, "could not record it [%s]: %s\n", st.error().code.c_str(),
+                   st.error().message.c_str());
+      return 3;
+    }
+  }
 
   std::unique_ptr<CoapServer> coap;
   if (hub_cfg.coap().enabled()) {
@@ -165,6 +188,7 @@ int main(int argc, char** argv) {
       return 2;
     }
     coap->start();
+    hub.add_health_probe([c = coap.get()] { return c->problem(); });
     std::printf("CoAP device ingress on udp %s:%d\n", coap_host.c_str(), coap_port.value());
   }
   std::string jwt_secret;
@@ -184,6 +208,14 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "could not bind %s:%d\n", host.c_str(), port);
     return 2;
   }
+  hub.add_health_probe(
+      talos::server::HubService::disk_probe([path = sqlite_path]() -> std::optional<std::uint64_t> {
+        std::error_code ec;
+        const auto dir = std::filesystem::absolute(path, ec).parent_path();
+        const auto space = std::filesystem::space(dir, ec);
+        if (ec) return std::nullopt;
+        return space.available;
+      }));
   std::signal(SIGINT, on_signal);
   std::signal(SIGTERM, on_signal);
 
@@ -197,6 +229,9 @@ int main(int argc, char** argv) {
         break;
       }
       hub.tick();
+      if (const auto step = clock.pending_step()) {
+        hub.step_clock(*step, [&] { clock.adopt(*step); });
+      }
       if (hub.halted()) {
         std::fprintf(
             stderr, "the journal's state is uncertain: stopping, to rebuild from what is stored\n");
@@ -204,6 +239,10 @@ int main(int argc, char** argv) {
         http.stop();
         break;
       }
+      // Progress, not just life: the tick got through the engine's lock and the
+      // device socket's loop is turning over. Not tied to the disk or the radio:
+      // restarting would fix neither.
+      if (!coap || coap->alive()) talos::server::sd_notify("WATCHDOG=1");
       std::this_thread::sleep_for(std::chrono::milliseconds(tick_ms));
     }
   });
@@ -211,6 +250,7 @@ int main(int argc, char** argv) {
   std::printf("talos_hub listening on %s:%d (journal %s)\n", host.c_str(), bound.value(),
               sqlite_path.c_str());
   std::fflush(stdout);
+  talos::server::sd_notify("READY=1");
   http.listen();
   running = false;
   if (coap) coap->stop();

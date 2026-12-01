@@ -22,6 +22,7 @@ struct Metrics {
   std::atomic<std::uint64_t> journal_append_failures{0};
   std::atomic<std::uint64_t> rule_errors{0};
   std::atomic<std::uint64_t> coap_storage_unavailable{0};
+  std::atomic<std::uint64_t> coap_receive_errors{0};
   std::atomic<std::uint64_t> coap_replayed{0};  // verified but not fresh
   std::atomic<std::uint64_t> commands_rate_limited{0};
   std::atomic<std::uint64_t> denials_unrecorded{0};

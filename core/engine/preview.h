@@ -29,8 +29,9 @@ struct PreviewResult {
 // Evaluates `rule` against observations received in [from, to], using the arm
 // mode in force at each observation and engine semantics (only observations
 // that became current state can trigger).
-PreviewResult preview_rule(const Rule& rule, const Property& property,
-                           const std::vector<JournalEntry>& journal, Timestamp from, Timestamp to,
-                           const std::function<std::uint16_t(Timestamp)>& local_minute_of_day);
+PreviewResult preview_rule(
+    const Rule& rule, const Property& property, const std::vector<JournalEntry>& journal,
+    Timestamp from, Timestamp to,
+    const std::function<std::optional<std::uint16_t>(Timestamp)>& local_minute_of_day);
 
 }  // namespace talos

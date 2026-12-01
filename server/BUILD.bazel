@@ -5,26 +5,31 @@ cc_library(
     name = "server",
     srcs = [
         "auth.cc",
+        "build_info.cc",
         "coap_server.cc",
         "config.cc",
         "device_registry.cc",
+        "hub_clock.cc",
         "http_server.cc",
         "hub_service.cc",
         "jwt.cc",
         "metrics.cc",
         "release_signing.cc",
+        "sd_notify.cc",
     ],
     hdrs = [
         "auth.h",
+        "build_info.h",
         "coap_server.h",
         "config.h",
         "device_registry.h",
+        "hub_clock.h",
         "http_server.h",
         "hub_service.h",
         "jwt.h",
         "metrics.h",
         "release_signing.h",
-        "system_clock.h",
+        "sd_notify.h",
     ],
     copts = TALOS_PROTO_COPTS,
     visibility = ["//visibility:public"],
@@ -51,6 +56,17 @@ cc_binary(
     srcs = ["main.cc"],
     copts = TALOS_PROTO_COPTS,
     deps = [":server"],
+)
+
+cc_test(
+    name = "hub_clock_test",
+    size = "small",
+    srcs = ["hub_clock_test.cc"],
+    copts = TALOS_PROTO_COPTS,
+    deps = [
+        ":server",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_test(

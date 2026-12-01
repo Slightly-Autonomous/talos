@@ -10,7 +10,7 @@ The API is JSON over HTTP using the protobuf JSON mapping. The schemas are in `c
 ## Public
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/health` | Liveness, journal seq, property id |
+| GET | `/v1/health` | Public, always 200. `status` is `ok` or `degraded`, with `buildId`, `configRevision` and stable `problems` codes (ADR 0021): `storage_failing`, `journal_uncertain`, `disk_low`, `config_not_applied`, `coap_not_receiving`, `clock_untrusted`, `journal_ahead_of_clock` |
 
 ## Principals
 | Method | Path | Notes |
@@ -41,7 +41,7 @@ The API is JSON over HTTP using the protobuf JSON mapping. The schemas are in `c
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/v1/devices/observations` | A device may only report for itself. `eventId` must start with `<device_id>:` (at most 128 of `[A-Za-z0-9_:@.-]`); `eventType` (at most 64 of `[a-z0-9._]`) must fit the payload (e.g. `lock.unlocked` only with `locked:false`). Boot epochs are Unix seconds for HTTP adapters, at most hub time + 300 s |
-| | *any write* | **503** (`storage_error`, `journal_uncertain`): nothing was stored. Keep what you sent and retry; CoAP nodes get `5.03` with no ACKs (ADR 0021) |
+| | *any write* | **503** (`storage_error`, `journal_uncertain`, or `clock_untrusted` for a device report): nothing was stored. Keep what you sent and retry; CoAP nodes get `5.03` with no ACKs (ADR 0021) |
 | POST | `/v1/devices/acks` | Only the command's target may ACK. `detail` at most 256 bytes |
 | GET | `/v1/devices/commands` | Drains pending commands for this device |
 

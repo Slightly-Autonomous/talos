@@ -5,6 +5,7 @@
 #include "codec/codec.h"
 #include "core/engine/preview.h"
 #include "firmware/bridge/hub_bridge.h"
+#include "server/build_info.h"
 #include "server/release_signing.h"
 
 namespace talos::server {
@@ -112,19 +113,31 @@ api::IngestResponse ingest_response(const IngestResult& r) {
 
 HubService::HubService(LoadedConfig config, std::unique_ptr<IJournal> journal, const IClock& clock,
                        std::unique_ptr<SqliteConfigStore> config_store,
-                       std::unique_ptr<SqliteFirmwareStore> firmware_store)
+                       std::unique_ptr<SqliteFirmwareStore> firmware_store,
+                       std::function<bool()> time_trusted)
     : config_(std::move(config)),
       journal_(std::move(journal)),
       clock_(clock),
       store_(std::move(config_store)),
+      time_trusted_(std::move(time_trusted)),
       firmware_(std::move(firmware_store)) {
   EngineConfig ec = config_.engine;
+  // While the time can't be trusted, the time of day is unknown to the rules.
+  if (ec.local_minute_of_day) {
+    ec.local_minute_of_day =
+        [this, minute = ec.local_minute_of_day](Timestamp t) -> std::optional<std::uint16_t> {
+      return this->time_trusted() ? minute(t) : std::nullopt;
+    };
+  }
   if (store_) {
     current_ = store_->latest();
     if (!current_) {
       auto boot = store_->append(config_.bootstrap_document, "bootstrap", clock_.now());
       if (boot) current_ = boot.value();
     }
+    // From here the engine falls back to the bootstrap YAML, or to no rules,
+    // if the stored configuration can't be used. Never silently.
+    config_fault_ = true;
     if (current_) {
       auto parsed = parse_document(current_->document, config_.engine.property.id);
       if (parsed) {
@@ -136,6 +149,7 @@ HubService::HubService(LoadedConfig config, std::unique_ptr<IJournal> journal, c
         auto principals = with_rule_principals(config_.base_principals, ec.rules, ec.property.id);
         if (principals) {
           ec.principals = std::move(principals).value();
+          config_fault_ = false;
         } else {
           ec.rules.clear();
         }
@@ -260,13 +274,13 @@ Result<api::RulePreviewResponse> HubService::preview_rule(
   // Copy what the preview needs under the lock; evaluate outside it so a long
   // history never stalls ingest or tick (M8).
   Property property;
-  std::function<std::uint16_t(Timestamp)> local_minute;
+  std::function<std::optional<std::uint16_t>(Timestamp)> local_minute;
   std::vector<JournalEntry> entries;
   Timestamp to;
   {
     std::lock_guard lock(mu_);
     property = engine_->config().property;
-    local_minute = engine_->config().local_minute_of_day;
+    local_minute = config_.engine.local_minute_of_day;  // history keeps its own times
     entries = read_all(*journal_);
     to = Timestamp{req.to_unix_ms() > 0 ? req.to_unix_ms() : clock_.now().unix_ms};
   }
@@ -286,10 +300,27 @@ Result<api::RulePreviewResponse> HubService::preview_rule(
 }
 
 api::HealthResponse HubService::health() const {
-  std::lock_guard lock(mu_);
   api::HealthResponse h;
-  h.set_status("ok");
+  for (const auto& probe : probes_) {  // outside the lock: one may touch the disk
+    if (auto problem = probe()) h.add_problems(*problem);
+  }
+  std::lock_guard lock(mu_);
+  if (engine_->storage_failing()) h.add_problems("storage_failing");
+  if (engine_->halted()) h.add_problems("journal_uncertain");
+  if (!time_trusted()) h.add_problems("clock_untrusted");
+  // Entries stamped by a wrong, future clock: until it catches up, new reports
+  // carry that time too and nothing counts as fresh.
+  if (const auto last = journal_->last_seq(); last > 0) {
+    const auto entry = journal_->read(last - 1, 1);
+    if (!entry.empty() && entry.front().received_at > clock_.now() + Millis{60'000}) {
+      h.add_problems("journal_ahead_of_clock");
+    }
+  }
+  if (config_fault_) h.add_problems("config_not_applied");
+  h.set_status(h.problems().empty() ? "ok" : "degraded");
   h.set_version("0.3.0");
+  h.set_build_id(build_id());
+  h.set_config_revision(engine_->state().config_revision);
   h.set_role("hub");
   h.set_journal_seq(journal_->last_seq());
   h.set_property_id(config_.engine.property.id.str());
@@ -361,6 +392,15 @@ api::JournalPage HubService::journal_page(std::uint64_t after, std::uint32_t lim
   return page;
 }
 
+HubService::HealthProbe HubService::disk_probe(
+    std::function<std::optional<std::uint64_t>()> free_bytes) {
+  return [free = std::move(free_bytes)]() -> std::optional<std::string> {
+    const auto bytes = free();
+    if (bytes && *bytes >= kMinFreeBytes) return std::nullopt;
+    return "disk_low";
+  };
+}
+
 void HubService::after_mutation_locked() {
   count_storage_failures_locked();
   cv_.notify_all();
@@ -368,6 +408,36 @@ void HubService::after_mutation_locked() {
 
 void HubService::count_storage_failures_locked() {
   metrics_.journal_append_failures = engine_->storage_failures();
+}
+
+bool HubService::step_clock(Millis step, const std::function<void()>& adopt) {
+  std::lock_guard lock(mu_);
+  // Their deadlines are times on the clock that is about to move.
+  if (engine_->has_active_commands()) return false;
+  if (step < Millis{0}) {
+    // Going back would lengthen maintenance, and an open lid would stay silent
+    // for longer than the owner allowed. Stored before the clock moves.
+    const bool ended = engine_->end_all_maintenance().ok();
+    after_mutation_locked();
+    if (!ended) return false;
+  }
+  adopt();
+  registry_.shift_times(step);
+  for (auto& [id, c] : campaigns_) {
+    if (c.last_offer) c.last_offer = *c.last_offer + step;
+  }
+  // A bucket stamped in the future would never refill.
+  for (auto* buckets : {&command_buckets_, &denial_buckets_}) {
+    for (auto& [who, b] : *buckets) b.last_ms += step.count;
+  }
+  return true;
+}
+
+Status HubService::recover_from_untrusted_boot() {
+  std::lock_guard lock(mu_);
+  Status s = engine_->recover_from_untrusted_boot();
+  after_mutation_locked();
+  return s;
 }
 
 bool HubService::halted() const {
@@ -492,6 +562,13 @@ Result<api::IngestResponse> HubService::ingest_observation(
   // Nothing was stored (503): the device must keep the report and retry.
   if (r.status == IngestStatus::kStorageFailed) return *r.error;
   if (r.status == IngestStatus::kAccepted) index_media_locked(env.value());
+  // HTTP boot epochs are Unix seconds, checked against this hub's clock. While
+  // it can't be trusted the device may be the one that is right: 503, so that
+  // it keeps the report and retries once the time is known.
+  if (r.status == IngestStatus::kRejected && r.error &&
+      r.error->code == "source_position_out_of_range" && !time_trusted()) {
+    return Error{"clock_untrusted", "the hub's clock is not synchronised; retry later"};
+  }
   (r.status == IngestStatus::kAccepted    ? metrics_.ingest_accepted
    : r.status == IngestStatus::kDuplicate ? metrics_.ingest_duplicate
                                           : metrics_.ingest_rejected)++;
@@ -738,11 +815,16 @@ Result<api::DeviceConfigResponse> HubService::set_device_config(
   if (Status s = authorize_owner(who); !s) return s.error();  // can weaken detection
   if (!engine_->config().property.find_device(device)) return Error{"not_found", device.str()};
   fw::ConfigUpdate u;
-  // Revision = hub seconds: monotonic across hub restarts.
+  // A node refuses a revision that isn't newer than its own. Hub seconds keep
+  // rising across hub restarts (HubClock never starts before the journal), but
+  // after a step back only what was sent or applied says what is newer.
   u.revision = static_cast<std::uint32_t>(clock_.now().unix_ms / 1000);
-  if (auto it = desired_config_.find(device);
-      it != desired_config_.end() && u.revision <= it->second.revision) {
-    u.revision = it->second.revision + 1;
+  if (auto it = desired_config_.find(device); it != desired_config_.end()) {
+    u.revision = std::max(u.revision, it->second.revision + 1);
+  }
+  // The maximum is never applied by a node, so adding one can't wrap.
+  if (const DeviceTelemetry* known = registry_.find(device)) {
+    u.revision = std::max(u.revision, known->applied_config_revision + 1);
   }
   u.heartbeat_interval_ms = req.heartbeat_interval_ms();
   u.environment_interval_ms = req.environment_interval_ms();

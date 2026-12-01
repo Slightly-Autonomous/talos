@@ -85,6 +85,10 @@ class DeviceRegistry {
   bool unjournaled_is_new(const DeviceId& device, const fw::DeviceEvent& e) const;
   void note_behind(const DeviceId& device, Timestamp at);
   void note_out_of_range(const DeviceId& device, Timestamp at);
+  // The hub's clock moved by `step`: every stored time moves with it, so ages
+  // stay true. (After a step back, a dead device's last report would otherwise
+  // lie in the future and look recent.)
+  void shift_times(Millis step);
   void clear_anomaly(const DeviceId& device) { anomalies_.erase(device); }
   const SourceAnomaly* anomaly(const DeviceId& device) const;
   const DeviceTelemetry* find(const DeviceId& device) const;

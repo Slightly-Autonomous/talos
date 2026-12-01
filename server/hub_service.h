@@ -34,13 +34,25 @@ namespace talos::server {
 
 class HubService {
  public:
+  // `time_trusted` (thread-safe): whether `clock` is known to be right. Empty
+  // means always.
   // With a config store, the latest stored revision is the active config
   // (revision 1 is bootstrapped from the YAML). Without one, config is fixed.
   HubService(LoadedConfig config, std::unique_ptr<IJournal> journal, const IClock& clock,
              std::unique_ptr<SqliteConfigStore> config_store = nullptr,
-             std::unique_ptr<SqliteFirmwareStore> firmware_store = nullptr);
+             std::unique_ptr<SqliteFirmwareStore> firmware_store = nullptr,
+             std::function<bool()> time_trusted = {});
 
   talos::api::v1::HealthResponse health() const;
+  // Adds a check run by health(): returns a stable problem code, or nothing.
+  // Call it before serving; `probe` must be thread-safe and must not call back
+  // into the hub.
+  using HealthProbe = std::function<std::optional<std::string>()>;
+  void add_health_probe(HealthProbe probe) { probes_.push_back(std::move(probe)); }
+  // Warns while there is still room to act: a full disk means no alarm at all.
+  static constexpr std::uint64_t kMinFreeBytes = 512ull * 1024 * 1024;
+  // A probe reporting "disk_low" below kMinFreeBytes. Unreadable is low.
+  static HealthProbe disk_probe(std::function<std::optional<std::uint64_t>()> free_bytes);
   talos::v1::Property property() const;
   // Current config, or the revision in force at `at`.
   Result<talos::api::v1::ConfigResponse> config(std::optional<Timestamp> at) const;
@@ -67,6 +79,12 @@ class HubService {
   talos::api::v1::PendingCommands take_commands(const DeviceId& device);
 
   void tick();
+  // Moves the hub's clock by `step` by calling `adopt`, if nothing depends on
+  // the current time: returns false (call again later) while any command is
+  // active, or if ending maintenance could not be stored before going back.
+  bool step_clock(Millis step, const std::function<void()>& adopt);
+  // At start after a reboot whose time can't be trusted, before serving.
+  Status recover_from_untrusted_boot();
   // The journal's state is uncertain: the process must exit and restart, which
   // rebuilds everything from what is stored.
   bool halted() const;
@@ -132,6 +150,7 @@ class HubService {
  private:
   void after_mutation_locked();
   void count_storage_failures_locked();
+  bool time_trusted() const { return !time_trusted_ || time_trusted_(); }
   void index_media_locked(const ObservationEnvelope& env);
   talos::api::v1::StateResponse view_locked(const PropertyState& s, Timestamp now) const;
 
@@ -143,6 +162,10 @@ class HubService {
   std::unique_ptr<SqliteConfigStore> store_;
   std::optional<ConfigRevision> current_;
   std::unique_ptr<HubEngine> engine_;
+  // The stored configuration is not what the engine runs.
+  bool config_fault_ = false;
+  std::vector<HealthProbe> probes_;
+  std::function<bool()> time_trusted_;
   std::unique_ptr<SqliteFirmwareStore> firmware_;
   DeviceRegistry registry_;
   // (device, media id) pairs seen in accepted observations; rebuilt from the

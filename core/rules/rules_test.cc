@@ -47,6 +47,25 @@ TEST(Rules, DoesNotFireWhenDisarmedOrOutsideWindow) {
       evaluate_rules({backyard_rule()}, kProperty, motion, {ArmMode::kArmedAway, 12 * 60}).empty());
 }
 
+// While the hub's time can't be trusted (ADR 0021), a wrong clock must not
+// silence a security rule; the arm mode still decides. Other schedules wait.
+TEST(Rules, AnUnknownTimeOfDayKeepsSecurityRulesAndStopsOtherSchedules) {
+  auto motion = testing::motion("node-07", 1, 1);
+  Rule security = backyard_rule();  // armed modes and a schedule
+  EXPECT_EQ(
+      evaluate_rules({security}, kProperty, motion, {ArmMode::kArmedAway, std::nullopt}).size(),
+      1u);
+  EXPECT_TRUE(
+      evaluate_rules({security}, kProperty, motion, {ArmMode::kDisarmed, std::nullopt}).empty());
+  Rule comfort = backyard_rule();
+  comfort.conditions.armed_modes.clear();
+  EXPECT_TRUE(
+      evaluate_rules({comfort}, kProperty, motion, {ArmMode::kArmedAway, std::nullopt}).empty());
+  comfort.conditions.schedule.reset();
+  EXPECT_EQ(
+      evaluate_rules({comfort}, kProperty, motion, {ArmMode::kArmedAway, std::nullopt}).size(), 1u);
+}
+
 TEST(Rules, ZoneAndEventTypeMustMatch) {
   // node-12 is in the hallway, not the backyard.
   EXPECT_TRUE(evaluate_rules({backyard_rule()}, kProperty, testing::motion("node-12", 1, 1),

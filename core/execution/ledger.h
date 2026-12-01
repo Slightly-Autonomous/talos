@@ -62,6 +62,8 @@ class CommandLedger {
                                                 Timestamp received_at) const;
   // Closes dispatch deadlines and verification windows that have elapsed.
   std::vector<CommandTransition> tick(Timestamp now) const;
+  // Expires every accepted command, whatever its TTL.
+  std::vector<CommandTransition> expire_accepted(Timestamp now, const std::string& reason) const;
   Result<std::vector<CommandTransition>> cancel(const CommandId& id, Timestamp now) const;
   // An accepted hub-internal command (OperationSpec::hub_internal) whose effect
   // the hub has just journaled: dispatched and verified at once.

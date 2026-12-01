@@ -46,7 +46,10 @@ Status HubEngine::atomically(const std::function<void()>& body) {
       ingestor_.set_tracker(std::move(undo_->tracker));
     }
     ++storage_failures_;
+    storage_failing_ = true;
     if (s.error().code == kJournalUncertain) halted_ = true;
+  } else if (undo_) {
+    storage_failing_ = false;  // something was stored
   }
   undo_.reset();
   return s;
@@ -139,9 +142,10 @@ bool HubEngine::in_maintenance(const DeviceId& device) const {
 }
 
 void HubEngine::run_rules(const ObservationEnvelope& env, IngestResult& r) {
-  const RuleContext ctx{state_.arm_mode, config_.local_minute_of_day
-                                             ? config_.local_minute_of_day(clock_.now())
-                                             : std::uint16_t{0}};
+  RuleContext ctx{state_.arm_mode};
+  if (config_.local_minute_of_day) {
+    ctx.local_minute_of_day = config_.local_minute_of_day(clock_.now());
+  }
   const bool suppress = env.event_type == "tamper.opened" && in_maintenance(env.source.device);
   for (const auto& intent : evaluate_rules(config_.rules, config_.property, env, ctx)) {
     if (suppress) {
@@ -377,6 +381,48 @@ Status HubEngine::run_tick() {
     return !rec || rec->status != CommandStatus::kAccepted;
   });
   return s;
+}
+
+bool HubEngine::has_active_commands() const {
+  for (const auto& [id, rec] : state_.commands.records()) {
+    if (rec.status == CommandStatus::kAccepted || rec.status == CommandStatus::kDispatched ||
+        rec.status == CommandStatus::kDeviceAcknowledged) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Status HubEngine::run_end_all_maintenance() {
+  std::vector<DeviceId> open;
+  for (const auto& [device, w] : state_.maintenance) open.push_back(device);
+  for (const auto& device : open) {
+    if (Status s =
+            journal(MaintenanceChanged{device, std::nullopt, kMaintenanceExpiry, "expired", {}});
+        !s) {
+      return s;
+    }
+    if (Status s = alarm_if_tamper_open(device); !s) return s;
+  }
+  return Status::Ok();
+}
+
+Status HubEngine::end_all_maintenance() {
+  Status result;
+  if (Status s = atomically([&] { result = run_end_all_maintenance(); }); !s) return s;
+  return result;
+}
+
+Status HubEngine::recover_from_untrusted_boot() {
+  Status result;
+  Status stored = atomically([&] {
+    // Expire first: the alarm that ending maintenance may raise is new.
+    result = journal_all(state_.commands.expire_accepted(
+        clock_.now(), "the hub restarted and could not trust its clock"));
+    pending_.clear();
+    if (result) result = run_end_all_maintenance();
+  });
+  return stored ? result : stored;
 }
 
 Status HubEngine::set_arm_mode(ArmMode mode, const PrincipalId& principal_id) {

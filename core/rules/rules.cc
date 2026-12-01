@@ -21,10 +21,9 @@ bool matches(const Rule& rule, const Property& property, const ObservationEnvelo
   if (!modes.empty() && std::find(modes.begin(), modes.end(), ctx.mode) == modes.end()) {
     return false;
   }
-  if (rule.conditions.schedule && !rule.conditions.schedule->contains(ctx.local_minute_of_day)) {
-    return false;
-  }
-  return true;
+  if (!rule.conditions.schedule) return true;
+  if (!ctx.local_minute_of_day) return !modes.empty();
+  return rule.conditions.schedule->contains(*ctx.local_minute_of_day);
 }
 
 }  // namespace

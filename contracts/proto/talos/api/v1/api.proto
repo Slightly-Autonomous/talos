@@ -32,11 +32,21 @@ enum CommandOutcome {
 }
 
 message HealthResponse {
+  // "ok", or "degraded" when `problems` is not empty. Both answer HTTP 200: a
+  // full disk must not make a supervisor restart the hub in a loop.
   string status = 1;
   string version = 2;
   string role = 3;
   uint64 journal_seq = 4;
   string property_id = 5;
+  // The exact release running (its git commit), or "dev".
+  string build_id = 6;
+  // The configuration revision in force.
+  uint32 config_revision = 7;
+  // Stable codes only (this route is public): storage_failing,
+  // journal_uncertain, disk_low, config_not_applied, coap_not_receiving,
+  // clock_untrusted, journal_ahead_of_clock.
+  repeated string problems = 8;
 }
 
 message CapabilityView {

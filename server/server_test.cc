@@ -4,6 +4,7 @@
 #include <httplib.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -27,6 +28,7 @@
 #include "server/jwt.h"
 #include "server/persistence/config_store.h"
 #include "server/persistence/sqlite_journal.h"
+#include "server/sd_notify.h"
 
 #ifdef MSG_NOSIGNAL
 #define MSG_NOSIGNAL_COMPAT MSG_NOSIGNAL
@@ -382,6 +384,213 @@ TEST_F(HttpE2E, HealthIsPublicEverythingElseNeedsTheRightCredential) {
   auto r = post(c, "/v1/devices/observations", kNodeToken, json(spoof));
   EXPECT_EQ(r->status, 403);
   EXPECT_EQ(parse<api::ErrorResponse>(r->body).code(), "forbidden");
+}
+
+// /v1/health used to say "ok" whatever happened (ADR 0021).
+TEST_F(HttpE2E, HealthNamesTheBuildTheConfigAndWhatIsWrong) {
+  Hub hub(db, clock);
+  auto c = hub.client();
+  auto health = [&] { return parse<api::HealthResponse>(c.Get("/v1/health")->body); };
+  auto problems = [&] {
+    const auto h = health();
+    return std::vector<std::string>(h.problems().begin(), h.problems().end());
+  };
+  EXPECT_EQ(health().status(), "ok");
+  EXPECT_EQ(health().build_id(), "dev");
+  EXPECT_EQ(health().config_revision(), 1u);
+  EXPECT_TRUE(problems().empty());
+
+  hub.journal().fail = true;
+  EXPECT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 503);
+  EXPECT_EQ(c.Get("/v1/health")->status, 200);  // a supervisor must not restart it for this
+  EXPECT_EQ(health().status(), "degraded");
+  EXPECT_EQ(problems(), std::vector<std::string>{"storage_failing"});
+  hub.journal().fail = false;
+  EXPECT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
+  EXPECT_EQ(health().status(), "ok");
+}
+
+// The hub's clock moves back nine hours. A dead device's last report must not
+// become a future one that looks recent, and rate limits must keep refilling.
+TEST_F(HttpE2E, AClockStepMovesEveryStoredTimeWithIt) {
+  Hub hub(db, clock);
+  auto status = [&] {
+    const auto all = hub.service().device_health();
+    for (const auto& h : all.devices()) {
+      if (h.device_id() == "node-12") return h.status();
+    }
+    return talos::v1::HEALTH_STATUS_UNSPECIFIED;
+  };
+  fw::DeviceEvent beat;
+  beat.boot_epoch = 1;
+  beat.seq = 1;
+  beat.kind = fw::EventKind::kHeartbeat;
+  beat.a = 3'900;
+  ASSERT_TRUE(hub.service().device_exchange(DeviceId("node-12"), {beat}, 512).ok());
+  EXPECT_EQ(status(), talos::v1::HEALTH_STATUS_HEALTHY);
+  clock.advance(24 * 3'600'000);
+  ASSERT_EQ(status(), talos::v1::HEALTH_STATUS_OFFLINE);
+
+  const Millis back{-9 * 3'600'000};
+  int adopted = 0;
+  ASSERT_TRUE(hub.service().step_clock(back, [&] {
+    ++adopted;
+    clock.advance(back.count);
+  }));
+  EXPECT_EQ(adopted, 1);
+  EXPECT_EQ(status(), talos::v1::HEALTH_STATUS_OFFLINE);  // still a day old
+  const Millis forward{30 * 3'600'000};
+  ASSERT_TRUE(hub.service().step_clock(forward, [&] { clock.advance(forward.count); }));
+  EXPECT_EQ(status(), talos::v1::HEALTH_STATUS_OFFLINE);
+
+  // Spend the command budget, go back, and wait: it refills.
+  auto c = hub.client();
+  auto ask = [&](int i) {
+    return post(c, "/v1/commands", kOwnerToken,
+                R"({"commandId":"x)" + std::to_string(i) + R"(","operation":"no.such"})")
+        ->status;
+  };
+  int i = 0;
+  while (ask(i++) != 429) ASSERT_LT(i, 200);
+  ASSERT_TRUE(hub.service().step_clock(back, [&] { clock.advance(back.count); }));
+  EXPECT_EQ(ask(i++), 429);
+  clock.advance(5'000);
+  EXPECT_NE(ask(i++), 429);
+}
+
+TEST_F(HttpE2E, TheClockNeverStepsUnderAnActiveCommand) {
+  Hub hub(db, clock);
+  auto c = hub.client();
+  ASSERT_EQ(post(c, "/v1/arm", kOwnerToken, R"({"mode":"ARM_MODE_ARMED_AWAY"})")->status, 200);
+  ASSERT_EQ(post(c, "/v1/devices/observations", kNodeToken, json(motion(1)))->status, 200);
+  bool adopted = false;
+  auto step = [&](std::int64_t ms) {
+    return hub.service().step_clock(Millis{ms}, [&] { adopted = true; });
+  };
+  EXPECT_FALSE(step(3'600'000));   // would expire the alarm unsent
+  EXPECT_FALSE(step(-3'600'000));  // would keep it sendable for an hour
+  EXPECT_FALSE(adopted);
+  EXPECT_EQ(parse<api::PendingCommands>(c.Get("/v1/devices/commands", bearer(kSpeakerToken))->body)
+                .commands_size(),
+            1);
+  EXPECT_FALSE(step(3'600'000));  // still inside its verification window
+  clock.advance(600'000);
+  hub.service().tick();
+  EXPECT_TRUE(step(3'600'000));
+  EXPECT_TRUE(adopted);
+}
+
+// Going back would lengthen maintenance: it ends first, and that is stored, or
+// the clock stays where it is.
+TEST_F(HttpE2E, AStepBackEndsMaintenanceFirst) {
+  Hub hub(db, clock);
+  fw::DeviceEvent beat;
+  beat.boot_epoch = 1;
+  beat.seq = 1;
+  beat.kind = fw::EventKind::kHeartbeat;
+  beat.a = 3'900;
+  ASSERT_TRUE(hub.service().device_exchange(DeviceId("node-12"), {beat}, 512).ok());
+  auto c = hub.client();
+  auto in_maintenance = [&] {
+    return parse<api::StateResponse>(c.Get("/v1/state", bearer(kOwnerToken))->body)
+               .maintenance_size() > 0;
+  };
+  auto r = post(c, "/v1/commands", kOwnerToken, R"({
+    "commandId": "m1", "operation": "device.maintenance",
+    "target": {"deviceId": "node-12", "capabilityId": "device.health"},
+    "args": {"setMaintenance": {"durationMs": 1800000}}})");
+  ASSERT_EQ(r->status, 202) << r->body;
+  ASSERT_TRUE(in_maintenance()) << r->body;
+
+  EXPECT_TRUE(hub.service().step_clock(Millis{60'000}, [] {}));
+  EXPECT_TRUE(in_maintenance());  // forward only shortens it
+
+  bool adopted = false;
+  hub.journal().fail = true;
+  EXPECT_FALSE(hub.service().step_clock(Millis{-60'000}, [&] { adopted = true; }));
+  EXPECT_FALSE(adopted);
+  EXPECT_TRUE(in_maintenance());
+  hub.journal().fail = false;
+  EXPECT_TRUE(hub.service().step_clock(Millis{-60'000}, [&] { adopted = true; }));
+  EXPECT_TRUE(adopted);
+  EXPECT_FALSE(in_maintenance());
+}
+
+// With a hub clock far behind, a correct device's boot epoch looks impossible.
+// Refusing it for good would make the device drop the report.
+TEST_F(HttpE2E, AnUntrustedClockIsReportedAndRefusalsAreRetryable) {
+  std::atomic<bool> trusted{false};
+  auto hc = hub_config(db);
+  auto cfg = build_config(hc, ".");
+  ASSERT_TRUE(cfg.ok());
+  HubService hub(cfg.value(), SqliteJournal::open(db).value(), clock,
+                 SqliteConfigStore::open(db).value(), nullptr, [&] { return trusted.load(); });
+  auto problems = [&] {
+    const auto h = hub.health();
+    return std::vector<std::string>(h.problems().begin(), h.problems().end());
+  };
+  EXPECT_EQ(problems(), std::vector<std::string>{"clock_untrusted"});
+  auto report = motion(1);
+  report.mutable_position()->set_boot_epoch(1'900'000'000);  // years ahead of this hub
+  auto r = hub.ingest_observation(DeviceId("node-07"), report);
+  ASSERT_FALSE(r.ok());
+  EXPECT_EQ(r.error().code, "clock_untrusted");
+  EXPECT_EQ(http_status_for(r.error()), 503);
+  trusted = true;
+  EXPECT_TRUE(problems().empty());
+  auto refused = hub.ingest_observation(DeviceId("node-07"), report);
+  ASSERT_TRUE(refused.ok());
+  EXPECT_EQ(refused.value().status(), "rejected");
+
+  // A journal stamped by a clock that was wrongly ahead is reported.
+  ASSERT_TRUE(hub.set_arm_mode(PrincipalId("owner"), ArmMode::kArmedAway).ok());
+  clock.advance(-3'600'000);
+  EXPECT_EQ(problems(), std::vector<std::string>{"journal_ahead_of_clock"});
+}
+
+TEST(HealthProbe, LowOrUnreadableDiskSpaceIsAProblem) {
+  std::optional<std::uint64_t> free = HubService::kMinFreeBytes;
+  const auto probe = HubService::disk_probe([&] { return free; });
+  EXPECT_EQ(probe(), std::nullopt);
+  free = HubService::kMinFreeBytes - 1;
+  EXPECT_EQ(probe(), std::optional<std::string>("disk_low"));
+  free.reset();
+  EXPECT_EQ(probe(), std::optional<std::string>("disk_low"));
+}
+
+// A stored configuration that can't be used left the bootstrap rules (or none)
+// running while the API showed the stored revision.
+TEST_F(HttpE2E, AnUnusableStoredConfigIsReported) {
+  {
+    Hub first(db, clock);
+  }
+  ASSERT_TRUE(SqliteConfigStore::open(db).value()->append({}, "owner", clock.now()).ok());
+  Hub hub(db, clock);
+  const auto h = parse<api::HealthResponse>(hub.client().Get("/v1/health")->body);
+  EXPECT_EQ(h.status(), "degraded");
+  ASSERT_EQ(h.problems_size(), 1);
+  EXPECT_EQ(h.problems(0), "config_not_applied");
+}
+
+TEST(SdNotify, SendsToTheSocketSystemdNamed) {
+  ::unsetenv("NOTIFY_SOCKET");
+  EXPECT_FALSE(sd_notify("READY=1"));
+  const std::string path = "/tmp/talos_notify_" + std::to_string(::getpid());
+  ::unlink(path.c_str());
+  const int fd = ::socket(AF_UNIX, SOCK_DGRAM, 0);
+  ASSERT_GE(fd, 0);
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  std::snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path.c_str());
+  ASSERT_EQ(::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr), 0);
+  ::setenv("NOTIFY_SOCKET", path.c_str(), 1);
+  EXPECT_TRUE(sd_notify("WATCHDOG=1"));
+  char buf[32] = {};
+  EXPECT_EQ(::recv(fd, buf, sizeof buf - 1, 0), 10);
+  EXPECT_STREQ(buf, "WATCHDOG=1");
+  ::unsetenv("NOTIFY_SOCKET");
+  ::close(fd);
+  ::unlink(path.c_str());
 }
 
 // ADR 0021: a report that can't be stored gets 503 wherever storage fails (a

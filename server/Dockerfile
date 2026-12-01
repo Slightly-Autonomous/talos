@@ -6,7 +6,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 ARG BAZELISK_VERSION=v1.27.0
 RUN arch="$(dpkg --print-architecture)" \
- && curl -fsSL -o /usr/local/bin/bazel \
+ && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o /usr/local/bin/bazel \
       "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-${arch}" \
  && chmod +x /usr/local/bin/bazel
 WORKDIR /src

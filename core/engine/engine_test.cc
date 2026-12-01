@@ -934,8 +934,12 @@ TEST(EngineBatch, StorageFailureAtEveryAppendThenRetryAlarmsOnce) {
     EXPECT_TRUE(engine.is_new_position(opening.source.device, opening.position));
     EXPECT_TRUE(engine.take_outbound().empty());
     EXPECT_EQ(engine.storage_failures(), 1u);
+    EXPECT_TRUE(engine.storage_failing());
+    ASSERT_TRUE(engine.tick());  // nothing to store: says nothing about the disk
+    EXPECT_TRUE(engine.storage_failing());
 
     EXPECT_EQ(engine.on_observation(opening).status, IngestStatus::kAccepted);
+    EXPECT_FALSE(engine.storage_failing());
     EXPECT_EQ(engine.take_outbound().size(), 1u);
     EXPECT_EQ(engine.on_observation(opening).status, IngestStatus::kDuplicate);
     EXPECT_TRUE(engine.take_outbound().empty());
@@ -1036,6 +1040,75 @@ TEST(EngineBatch, PermanentRuleErrorDoesNotPoisonObservation) {
   EXPECT_EQ(r.error->code, "rule_command_conflict");
   EXPECT_EQ(engine.storage_failures(), 0u);
   EXPECT_EQ(engine.on_observation(opening).status, IngestStatus::kDuplicate);
+}
+
+// --- Time that can't be trusted (ADR 0021) --------------------------------------------------
+
+// A reboot without a clock: a waiting command may be hours old, so it is never
+// sent. Maintenance ends, so an open lid alarms, and that alarm is sent.
+TEST(EngineClock, AnUntrustedBootExpiresOldCommandsAndEndsMaintenance) {
+  InMemoryJournal journal;
+  VirtualClock clock{Timestamp{1'000'000}};
+  {
+    HubEngine engine{tamper_config(), journal, clock};
+    engine.on_observation(observation(kNodeHealth, 1, Heartbeat{3900}, "device.heartbeat"));
+    ASSERT_FALSE(engine
+                     .request(request_as(kOwner, "speak", "audio.speak", kSpeaker,
+                                         AudioSpeak{"x", 50}, clock.now()))
+                     .error.has_value());
+    ASSERT_EQ(engine.state().commands.find(CommandId("speak"))->status, CommandStatus::kAccepted);
+    ASSERT_FALSE(engine.request(maintenance_request("m1", clock.now())).error.has_value());
+    engine.on_observation(observation(kTamper, 2, TamperState{true}, "tamper.opened"));
+    EXPECT_TRUE(engine.has_active_commands());
+  }
+  clock.advance(Millis{-900'000});  // the clock came back far behind: every TTL looks unspent
+  HubEngine engine{tamper_config(), journal, clock};
+  ASSERT_TRUE(engine.recover_from_untrusted_boot());
+  EXPECT_EQ(engine.state().commands.find(CommandId("speak"))->status, CommandStatus::kExpired);
+  EXPECT_TRUE(engine.state().maintenance.empty());
+  auto out = engine.take_outbound();
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].operation, "notify");
+  // All of it is in the journal.
+  HubEngine again{tamper_config(), journal, clock};
+  EXPECT_EQ(again.state(), engine.state());
+}
+
+TEST(EngineClock, AnUntrustedBootRecoversWholeOrNotAtAll) {
+  for (int at : {0, 1, 2, 3}) {
+    SCOPED_TRACE(at);
+    FlakyJournal journal;
+    VirtualClock clock{Timestamp{1'000'000}};
+    HubEngine engine{tamper_config(), journal, clock};
+    engine.on_observation(observation(kNodeHealth, 1, Heartbeat{3900}, "device.heartbeat"));
+    engine.request(
+        request_as(kOwner, "speak", "audio.speak", kSpeaker, AudioSpeak{"x", 50}, clock.now()));
+    ASSERT_FALSE(engine.request(maintenance_request("m1", clock.now())).error.has_value());
+    engine.on_observation(observation(kTamper, 2, TamperState{true}, "tamper.opened"));
+    const PropertyState before = engine.state();
+    journal.fail_commit = at == 0;
+    journal.fail_at = at;
+    EXPECT_FALSE(engine.recover_from_untrusted_boot());
+    EXPECT_EQ(engine.state(), before);
+    journal.fail_commit = false;
+    journal.fail_at = 0;
+    ASSERT_TRUE(engine.recover_from_untrusted_boot());
+    EXPECT_EQ(engine.take_outbound().size(), 1u);
+  }
+}
+
+TEST(EngineClock, ActiveCommandsAreThoseWithAnOpenDeadline) {
+  InMemoryJournal journal;
+  VirtualClock clock{Timestamp{1'000}};
+  HubEngine engine{tamper_config(), journal, clock};
+  EXPECT_FALSE(engine.has_active_commands());
+  engine.on_observation(observation(kTamper, 1, TamperState{true}, "tamper.opened"));
+  EXPECT_TRUE(engine.has_active_commands());  // waiting
+  ASSERT_EQ(engine.take_outbound().size(), 1u);
+  EXPECT_TRUE(engine.has_active_commands());  // verifying
+  clock.advance(Millis{3'600'000});
+  ASSERT_TRUE(engine.tick());
+  EXPECT_FALSE(engine.has_active_commands());
 }
 
 TEST(EngineBatch, AnUncertainCommitStopsEveryChange) {

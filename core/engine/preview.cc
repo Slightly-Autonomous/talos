@@ -4,9 +4,10 @@
 
 namespace talos {
 
-PreviewResult preview_rule(const Rule& rule, const Property& property,
-                           const std::vector<JournalEntry>& journal, Timestamp from, Timestamp to,
-                           const std::function<std::uint16_t(Timestamp)>& local_minute_of_day) {
+PreviewResult preview_rule(
+    const Rule& rule, const Property& property, const std::vector<JournalEntry>& journal,
+    Timestamp from, Timestamp to,
+    const std::function<std::optional<std::uint16_t>(Timestamp)>& local_minute_of_day) {
   PreviewResult out;
   PropertyState s;
   Rule candidate = rule;

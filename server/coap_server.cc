@@ -5,6 +5,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
+
 #include "codec/yaml_loader.h"
 #include "common/coap/coap.h"
 #include "firmware/portable/wire.h"
@@ -65,8 +67,16 @@ Result<int> CoapServer::bind(const std::string& host, int port) {
   return static_cast<int>(ntohs(addr.sin_port));
 }
 
+namespace {
+std::int64_t steady_ms() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
 void CoapServer::start() {
   running_ = true;
+  last_turn_ms_ = steady_ms();
   thread_ = std::thread([this] { loop(); });
 }
 
@@ -79,14 +89,37 @@ void CoapServer::stop() {
   }
 }
 
+bool CoapServer::alive() const {
+  const auto last = last_turn_ms_.load();
+  return running_ && last != 0 && steady_ms() - last < kStalledMs;
+}
+
+std::optional<std::string> CoapServer::problem() const {
+  if (alive() && receive_errors_ < kFailingAfter) return std::nullopt;
+  return "coap_not_receiving";
+}
+
 void CoapServer::loop() {
   std::vector<std::uint8_t> buf(2048);
   while (running_) {
+    last_turn_ms_ = steady_ms();
     sockaddr_in from{};
     socklen_t flen = sizeof from;
     const ssize_t n =
         ::recvfrom(fd_, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &flen);
-    if (n <= 0) continue;
+    if (n < 0) {
+      // The timeout that lets this loop notice stop() is not an error.
+      if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+        if (errno != EINTR) receive_errors_ = 0;
+        continue;
+      }
+      ++hub_.metrics().coap_receive_errors;
+      if (receive_errors_ < kFailingAfter) ++receive_errors_;
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));  // don't spin
+      continue;
+    }
+    receive_errors_ = 0;
+    if (n == 0) continue;
     char ip[INET_ADDRSTRLEN] = {};
     ::inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
     const std::string peer = std::string(ip) + ":" + std::to_string(ntohs(from.sin_port));

@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -46,6 +47,12 @@ class CoapServer {
   // Binds UDP; port 0 picks a free port. Returns the bound port.
   Result<int> bind(const std::string& host, int port);
   void start();
+  // True while the receive loop is turning over (it wakes every 200 ms even
+  // with no traffic). False when it has hung, died or was never started.
+  bool alive() const;
+  // Health probe: "coap_not_receiving" when not alive, or when the socket
+  // keeps failing. Silence from the radio is not a problem here.
+  std::optional<std::string> problem() const;
   void stop();
 
   // Exposed for tests: handles one datagram and returns the reply bytes.
@@ -73,6 +80,8 @@ class CoapServer {
     std::set<std::uint64_t> tags;
   };
   static constexpr std::size_t kRecentTags = 256;
+  static constexpr std::int64_t kStalledMs = 5'000;
+  static constexpr int kFailingAfter = 10;  // receive errors in a row
 
   HubService& hub_;
   DeviceKeyMap keys_;
@@ -85,6 +94,8 @@ class CoapServer {
   std::deque<CachedReply> cache_;
   int fd_ = -1;
   std::atomic<bool> running_{false};
+  std::atomic<std::int64_t> last_turn_ms_{0};  // steady clock; 0 = never started
+  std::atomic<int> receive_errors_{0};         // in a row
   std::thread thread_;
 };
 

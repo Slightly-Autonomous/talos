@@ -38,8 +38,8 @@ struct EngineConfig {
   // A capability whose last report is older than this is stale.
   Millis freshness_max_age{15 * 60 * 1000};
   // Property-local minute of day for a hub instant. Time-zone/DST policy is
-  // supplied by the caller; core does no tz math.
-  std::function<std::uint16_t(Timestamp)> local_minute_of_day;
+  // supplied by the caller; core does no tz math. Empty: not known now.
+  std::function<std::optional<std::uint16_t>(Timestamp)> local_minute_of_day;
 };
 
 class HubEngine {
@@ -64,6 +64,18 @@ class HubEngine {
   Status tick();
   // True while the device's maintenance window is open at the engine's clock.
   bool in_maintenance(const DeviceId& device) const;
+
+  // Whether any command is waiting for hand-off or inside its verification
+  // window. The hub's clock must not be stepped while one is: its deadlines
+  // would move with it.
+  bool has_active_commands() const;
+  // Ends every maintenance window; a node whose lid is open then alarms. For
+  // when a window's end can't be judged (the clock went back, or is unknown).
+  Status end_all_maintenance();
+  // After a reboot, when the time can't be trusted: whether a waiting command
+  // is still in time is unknown, so they all expire and are never sent.
+  // Maintenance ends too. Both are journaled, so they show as missed.
+  Status recover_from_untrusted_boot();
 
   Status set_arm_mode(ArmMode mode, const PrincipalId& principal);
 
@@ -99,6 +111,8 @@ class HubEngine {
   const PropertyState& state() const { return state_; }
   // Batches that could not be stored since start.
   std::uint64_t storage_failures() const { return storage_failures_; }
+  // The last batch that had something to store could not be.
+  bool storage_failing() const { return storage_failing_; }
   // The journal can't tell whether its last batch was stored. The engine
   // refuses every change: the process must restart and rebuild from it.
   bool halted() const { return halted_; }
@@ -120,6 +134,7 @@ class HubEngine {
   Status atomically(const std::function<void()>& body);
   IngestResult observe(const ObservationEnvelope& env, IngestOptions options);
   Status run_tick();
+  Status run_end_all_maintenance();
   Status journal(DomainEvent event);
   Status journal_all(const std::vector<CommandTransition>& ts);
   enum class Origin { kRequest, kRule };
@@ -145,6 +160,7 @@ class HubEngine {
   std::vector<CommandId> pending_;
   std::optional<Undo> undo_;
   std::uint64_t storage_failures_ = 0;
+  bool storage_failing_ = false;
   bool halted_ = false;
 };
 

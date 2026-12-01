@@ -372,3 +372,15 @@ requirements:
     test: //core/engine:engine_test (EngineBatch.*), //server/persistence:sqlite_journal_test, //core/journal:in_memory_conformance_test, //server:coap_test (StorageFailureIsNotAckedOrCachedAndRetryAlarms, MixedFrameFailureRetriesSafely, DiskFullRetainsTheOpeningUntilRecovery), //server:server_test (StorageFailureReturns503AndRetryAlarmsOnce, AckStorageFailureReturns503AndRetrySucceeds, AnUncertainJournalHaltsTheHub), connectors/frigate/src/frigate.test.ts
     severity: critical
     status: verified_sim
+  - id: REQ-061
+    statement: Wall-clock steps never expire a command early or send one late; the hub adopts synchronised time only with no command active, moving every stored time with it, and ends maintenance (stored first) before going back; after a reboot whose time can't be trusted, waiting commands expire, maintenance ends and an open lid alarms; meanwhile security rules ignore their schedules but not the arm mode, and other scheduled rules do not run
+    subsystem: server
+    test: //server:hub_clock_test, //core/engine:engine_test (EngineClock.*), //core/rules:rules_test (AnUnknownTimeOfDayKeepsSecurityRulesAndStopsOtherSchedules), //server:server_test (AClockStepMovesEveryStoredTimeWithIt, TheClockNeverStepsUnderAnActiveCommand, AStepBackEndsMaintenanceFirst, AnUntrustedClockIsReportedAndRefusalsAreRetryable)
+    severity: critical
+    status: verified_sim
+  - id: REQ-062
+    statement: Hub health names the exact build, the configuration in force and every known problem (failing storage, uncertain journal, low disk space, a stored configuration that is not applied, a device listener that is not receiving, untrusted time), always with HTTP 200; the systemd watchdog is fed only while the tick and the device listener make progress
+    subsystem: server
+    test: //server:server_test (HealthNamesTheBuildTheConfigAndWhatIsWrong, AnUnusableStoredConfigIsReported, HealthProbe.*, SdNotify.*), //server:coap_test (OnlyARunningReceiveLoopIsHealthy)
+    severity: high
+    status: verified_sim

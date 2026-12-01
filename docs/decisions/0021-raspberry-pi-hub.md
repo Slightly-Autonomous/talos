@@ -87,6 +87,27 @@ the software work. The review found faults in today's hub and firmware that matt
     on 5xx, 429 and network errors.
   - Tests fail every append in turn, and the commit, at the engine, HTTP and CoAP layers.
 
+- **Item 5 and hub health (2026-11-30):**
+  - `HubClock` runs on the boot clock plus an offset, so wall-clock steps can't move a deadline. The
+    offset is saved next to the database with the kernel's boot id: a hub restart without a reboot
+    continues the same time. After a reboot, an unsynchronised clock never starts behind the journal.
+  - The hub moves to synchronised time (2 s or more off) only when no command is active. Stored device times,
+    OTA offers and rate limits move by the same step. Before a step **back**, maintenance ends and that is stored;
+    if it can't be, the clock stays. Without the shift, a dead device's last report would lie in
+    the future and look recent.
+  - After a reboot with untrusted time, waiting commands expire and maintenance ends in one batch, before the
+    hub serves. If that can't be stored, the hub exits (status 3) and the supervisor retries.
+    Every Pi boot without an RTC takes this path, because the hub doesn't wait for NTP.
+  - While time is untrusted, a scheduled rule limited to armed modes runs at any hour, and other
+    scheduled rules don't run. An HTTP report whose boot epoch looks impossible gets 503, not a permanent refusal.
+  - Node config revisions are always above the last one sent to or applied by the node.
+  - `/v1/health` reports the exact build, the config revision and problem codes: `storage_failing`,
+    `journal_uncertain`, `disk_low` (under 512 MiB), `config_not_applied`, `coap_not_receiving`, `clock_untrusted`
+    and `journal_ahead_of_clock`. It always answers 200, so a full disk can't cause a restart loop.
+  - The hub sends systemd `READY=1`, then `WATCHDOG=1` after a tick, if the CoAP loop is turning over. It doesn't
+    depend on the disk or the radio.
+  - Not covered: a hang in the HTTP server alone, and JWT expiry while time is untrusted (the Pi uses local tokens).
+
 ## Layout
 | Path | Holds |
 |---|---|
