@@ -220,6 +220,9 @@ message FirmwareReleaseList {
 message CampaignRequest {
   string device_id = 1;
   uint32 version = 2;
+  // Skips the rollout rules (ADR 0021): one device at a time, a 24-hour soak
+  // on the first one, and none after a failure. For an urgent fix.
+  bool override_rollout = 3;
 }
 
 message CampaignResponse {

@@ -24,7 +24,13 @@ constexpr const char* kSchema =
     "CREATE TABLE IF NOT EXISTS firmware_releases_v2 ("
     "  board_id TEXT NOT NULL, board_revision TEXT NOT NULL, version INTEGER NOT NULL,"
     "  manifest BLOB NOT NULL, image BLOB NOT NULL,"
-    "  PRIMARY KEY (board_id, board_revision, version));";
+    "  PRIMARY KEY (board_id, board_revision, version));"
+    // New 2026-12: hubs from before it ignore it.
+    "CREATE TABLE IF NOT EXISTS firmware_campaigns ("
+    "  device_id TEXT NOT NULL, image_sha256 BLOB NOT NULL, version INTEGER NOT NULL,"
+    "  board_id TEXT NOT NULL, board_revision TEXT NOT NULL, state TEXT NOT NULL,"
+    "  soak_start_ms INTEGER NOT NULL, campaign_order INTEGER NOT NULL,"
+    "  PRIMARY KEY (device_id, image_sha256));";
 
 bool insert(sqlite3* db, const talos::v1::FirmwareRelease& m, std::uint32_t version,
             const void* image, int image_len) {
@@ -145,6 +151,76 @@ std::vector<talos::v1::FirmwareRelease> SqliteFirmwareStore::list() const {
     out.push_back(std::move(m));
   }
   sqlite3_finalize(s);
+  return out;
+}
+
+Status SqliteFirmwareStore::save_campaign(StoredCampaign& c) {
+  sqlite3_stmt* s = nullptr;
+  std::int64_t order = c.order;
+  // One statement, so the new order and the row are stored together.
+  const char* sql =
+      "INSERT INTO firmware_campaigns (device_id, image_sha256, version, board_id,"
+      " board_revision, state, soak_start_ms, campaign_order)"
+      " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?8 > 0 THEN ?8 ELSE"
+      "  (SELECT COALESCE(MAX(campaign_order), 0) + 1 FROM firmware_campaigns) END)"
+      " ON CONFLICT (device_id, image_sha256) DO UPDATE SET version = excluded.version,"
+      " board_id = excluded.board_id, board_revision = excluded.board_revision,"
+      " state = excluded.state, soak_start_ms = excluded.soak_start_ms,"
+      " campaign_order = excluded.campaign_order"
+      " RETURNING campaign_order;";
+  bool ok = sqlite3_prepare_v2(db_, sql, -1, &s, nullptr) == SQLITE_OK;
+  if (ok) {
+    sqlite3_bind_text(s, 1, c.device_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_blob(s, 2, c.image_sha256.data(), static_cast<int>(c.image_sha256.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_int64(s, 3, c.version);
+    sqlite3_bind_text(s, 4, c.board_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(s, 5, c.board_revision.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(s, 6, c.state.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(s, 7, c.soak_start_ms);
+    sqlite3_bind_int64(s, 8, order);
+    ok = sqlite3_step(s) == SQLITE_ROW;
+    if (ok) order = sqlite3_column_int64(s, 0);
+    // The row is stored only once the statement has finished.
+    ok = ok && sqlite3_step(s) == SQLITE_DONE;
+  }
+  const std::string why = ok ? "" : sqlite3_errmsg(db_);
+  sqlite3_finalize(s);
+  if (!ok) return Error{"storage_error", "firmware campaign: " + why};
+  c.order = order;
+  return Status::Ok();
+}
+
+Result<std::vector<StoredCampaign>> SqliteFirmwareStore::campaigns() const {
+  sqlite3_stmt* s = nullptr;
+  std::vector<StoredCampaign> out;
+  int rc = sqlite3_prepare_v2(
+      db_,
+      "SELECT device_id, image_sha256, version, board_id, board_revision, state, soak_start_ms,"
+      " campaign_order FROM firmware_campaigns ORDER BY campaign_order;",
+      -1, &s, nullptr);
+  const auto text = [&s](int col) {
+    const auto* p = reinterpret_cast<const char*>(sqlite3_column_text(s, col));
+    return std::string(p ? p : "");
+  };
+  while (rc == SQLITE_OK || rc == SQLITE_ROW) {
+    rc = sqlite3_step(s);
+    if (rc != SQLITE_ROW) break;
+    StoredCampaign c;
+    c.device_id = text(0);
+    const auto* hash = static_cast<const char*>(sqlite3_column_blob(s, 1));
+    c.image_sha256.assign(hash ? hash : "", static_cast<std::size_t>(sqlite3_column_bytes(s, 1)));
+    c.version = static_cast<std::uint32_t>(sqlite3_column_int64(s, 2));
+    c.board_id = text(3);
+    c.board_revision = text(4);
+    c.state = text(5);
+    c.soak_start_ms = sqlite3_column_int64(s, 6);
+    c.order = sqlite3_column_int64(s, 7);
+    out.push_back(std::move(c));
+  }
+  const std::string why = rc == SQLITE_DONE ? "" : sqlite3_errmsg(db_);
+  sqlite3_finalize(s);
+  if (rc != SQLITE_DONE) return Error{"storage_error", "firmware campaigns: " + why};
   return out;
 }
 

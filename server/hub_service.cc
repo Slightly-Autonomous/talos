@@ -168,6 +168,22 @@ HubService::HubService(LoadedConfig config, std::unique_ptr<IJournal> journal, c
   for (const auto& e : read_all(*journal_)) {
     if (const auto* o = std::get_if<ObservationRecorded>(&e.event)) index_media_locked(o->envelope);
   }
+  // If they can't be read, start_campaign() can't read them either, and refuses.
+  if (firmware_) {
+    if (auto rows = firmware_->campaigns()) {
+      for (auto& row : rows.value()) {  // oldest first, so a device's latest stays
+        Campaign c;
+        c.version = row.version;
+        c.board_id = row.board_id;
+        c.board_revision = row.board_revision;
+        c.image_sha256 = row.image_sha256;
+        c.state = row.state;
+        c.soak_start_ms = row.soak_start_ms;
+        c.order = row.order;
+        campaigns_[DeviceId(row.device_id)] = std::move(c);
+      }
+    }
+  }
 }
 
 void HubService::index_media_locked(const ObservationEnvelope& env) {
@@ -320,9 +336,12 @@ api::HealthResponse HubService::health() const {
   if (config_fault_) h.add_problems("config_not_applied");
   h.set_status(h.problems().empty() ? "ok" : "degraded");
   if (engine_->has_active_commands()) h.add_update_blockers("commands_active");
-  // Campaigns live only in memory: a restart would forget them.
+  // Campaigns are stored, but a device in the middle of one needs the hub. One
+  // that is only waiting, or has gone silent, must not block the hub's updates.
   for (const auto& [device, c] : campaigns_) {
-    if (c.state == "done" || c.state == "failed" || c.state == "rolled_back") continue;
+    if (c.state != "downloading" && c.state != "pending_verify") continue;
+    const DeviceTelemetry* t = registry_.find(device);
+    if (t && t->last_seen && clock_.now() - *t->last_seen > kUpdateBlocks) continue;
     h.add_update_blockers("sensor_update_active");
     break;
   }
@@ -622,6 +641,7 @@ void HubService::tick() {
   (void)engine_->tick();
   count_storage_failures_locked();
   if (journal_->last_seq() != before) after_mutation_locked();
+  service_campaigns_locked();
 }
 
 std::vector<JournalEntry> HubService::wait_for_entries(std::uint64_t after,
@@ -763,8 +783,25 @@ Result<std::vector<fw::Downlink>> HubService::device_exchange(
   auto camp = campaigns_.find(device);
   if (camp == campaigns_.end() || !firmware_ || !t) return out;
   Campaign& c = camp->second;
-  if (c.state == "done" || c.state == "failed" || c.state == "rolled_back") return out;
+  // Whatever it becomes below is stored on the way out.
+  struct SaveOnExit {
+    HubService& hub;
+    const DeviceId& device;
+    Campaign& c;
+    const std::string before;
+    ~SaveOnExit() {
+      if (c.state == before) return;
+      if (c.state == "done" && hub.time_trusted()) c.soak_start_ms = hub.clock_.now().unix_ms;
+      if (c.state != "done") c.soak_start_ms = 0;
+      hub.save_campaign_locked(device, c);
+    }
+  } save{*this, device, c, c.state};
   const auto ota = t->ota_state.value_or(0);
+  if (c.state == "done" && (ota == 5 || ota == 8)) {
+    // It was approved, then kept crashing: the device went back, or to recovery.
+    c.state = "rolled_back";
+  }
+  if (!c.active()) return out;
   // A node keeps reporting how its LAST update failed, across restarts, until it
   // starts another. So a failure counts against this one only once it has
   // started downloading. Before that it's an old failure, and counting it would
@@ -886,6 +923,10 @@ Result<api::DeviceConfigResponse> HubService::set_device_config(
 
 api::HealthListResponse HubService::device_health() const {
   std::lock_guard lock(mu_);
+  return device_health_locked();
+}
+
+api::HealthListResponse HubService::device_health_locked() const {
   api::HealthListResponse out;
   const Timestamp now = clock_.now();
   for (const auto& d : engine_->config().property.devices) {
@@ -1015,13 +1056,96 @@ Result<api::CampaignResponse> HubService::start_campaign(const PrincipalId& who,
                                              "', " + req.device_id() + " is '" +
                                              dev->board_revision.value_or("undeclared") + "'"};
   }
-  campaigns_[device] = Campaign{req.version(),    m.board_id(), m.board_revision(),
-                                m.image_sha256(), "scheduled",  std::nullopt};
+  if (!req.override_rollout()) {
+    if (auto refusal = rollout_refusal_locked(device, req.version(), m.image_sha256())) {
+      return *refusal;
+    }
+  }
+  Campaign c;
+  c.version = req.version();
+  c.board_id = m.board_id();
+  c.board_revision = m.board_revision();
+  c.image_sha256 = m.image_sha256();
+  // Stored first: an update the hub could forget must not start.
+  save_campaign_locked(device, c);
+  if (c.unsaved) return Error{"storage_error", "the campaign could not be stored"};
+  campaigns_[device] = std::move(c);
   api::CampaignResponse r;
   r.set_device_id(req.device_id());
   r.set_version(req.version());
   r.set_state("scheduled");
   return r;
+}
+
+void HubService::save_campaign_locked(const DeviceId& device, Campaign& c) {
+  StoredCampaign row{device.str(),   c.version, c.board_id,      c.board_revision,
+                     c.image_sha256, c.state,   c.soak_start_ms, c.order};
+  c.unsaved = !firmware_ || !firmware_->save_campaign(row).ok();
+  if (!c.unsaved) c.order = row.order;
+}
+
+void HubService::service_campaigns_locked() {
+  const Timestamp now = clock_.now();
+  // At most once a minute: a failing disk must not hold up every tick.
+  const bool retry = !campaign_retry_at_ || now >= *campaign_retry_at_ ||
+                     *campaign_retry_at_ - now > Millis{60'000};
+  for (auto& [device, c] : campaigns_) {
+    // It finished while the time couldn't be trusted: its soak starts now.
+    if (c.state == "done" && c.soak_start_ms == 0 && time_trusted()) {
+      c.soak_start_ms = now.unix_ms;
+      c.unsaved = true;
+    }
+    if (!c.unsaved || !retry) continue;
+    campaign_retry_at_ = now + Millis{60'000};
+    save_campaign_locked(device, c);
+  }
+}
+
+std::optional<Error> HubService::rollout_refusal_locked(const DeviceId& device,
+                                                        std::uint32_t version,
+                                                        const std::string& image_sha256) {
+  const auto& property = engine_->config().property;
+  for (auto& [other, c] : campaigns_) {
+    if (c.unsaved) save_campaign_locked(other, c);
+    if (c.unsaved) return Error{"storage_error", "an update's result could not be stored"};
+    if (other != device && c.active() && property.find_device(other)) {
+      return Error{"rollout_busy", "one device at a time: " + other.str() + " is updating to " +
+                                       std::to_string(c.version) + " (" + c.state + ")"};
+    }
+  }
+  const auto rows = firmware_->campaigns();
+  if (!rows) return rows.error();
+
+  std::optional<std::string> first;  // the first device that has this image
+  bool soaked = false;
+  const Timestamp now = clock_.now();
+  const auto health = device_health_locked();
+  for (const auto& row : rows.value()) {
+    if (row.image_sha256 != image_sha256) continue;
+    if (row.state == "failed" || row.state == "rolled_back") {
+      return Error{"rollout_halted",
+                   "this image failed on " + row.device_id + " (" + row.state + ")"};
+    }
+    if (row.state != "done" || row.device_id == device.str()) continue;
+    if (!first) first = row.device_id;
+    // The soak counts only if the device is still well and still running it.
+    const DeviceTelemetry* t = registry_.find(DeviceId(row.device_id));
+    const bool healthy =
+        std::any_of(health.devices().begin(), health.devices().end(), [&](const auto& h) {
+          return h.device_id() == row.device_id && h.status() == talos::v1::HEALTH_STATUS_HEALTHY;
+        });
+    soaked |= time_trusted() && row.soak_start_ms > 0 &&
+              now - Timestamp{row.soak_start_ms} >= kRolloutSoak && healthy && t &&
+              t->running_version == version;
+  }
+  // A device in recovery isn't sensing: waiting a day would only keep it down.
+  const DeviceTelemetry* target = registry_.find(device);
+  if (first && !soaked && !(target && target->in_recovery)) {
+    return Error{"rollout_soaking",
+                 "this image must first run for 24 hours on " + *first +
+                     " (or another device that has it), which must still be healthy"};
+  }
+  return std::nullopt;
 }
 
 Result<api::CampaignResponse> HubService::campaign(const DeviceId& device) const {

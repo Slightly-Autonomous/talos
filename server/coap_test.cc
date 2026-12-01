@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -232,15 +235,19 @@ TEST(CoapIngress, SignedOtaCampaignUpdatesTheNodeEndToEnd) {
   c.set_version(2);
   EXPECT_EQ(f.hub->health().update_blockers_size(), 0);
   ASSERT_TRUE(f.hub->start_campaign(PrincipalId("owner"), c).ok());
-  ASSERT_EQ(f.hub->health().update_blockers_size(), 1);
-  EXPECT_EQ(f.hub->health().update_blockers(0), "sensor_update_active");
+  // Waiting to be offered doesn't hold up the hub's own updates; it's stored.
+  EXPECT_EQ(f.hub->health().update_blockers_size(), 0);
+  bool blocked = false;
   // Offer arrives on the next contact (heartbeat), then chunks stream over real UDP. Wait on
   // the outcome: under ASan the hub thread answers slower than virtual time runs, and the
   // node's retries stretch the download past any fixed tick budget (7'000 ticks failed in CI).
   EXPECT_TRUE(pump_until(f, n, 30'000, [&] {
+    const auto h = f.hub->health();
+    blocked |= h.update_blockers_size() == 1 && h.update_blockers(0) == "sensor_update_active";
     return n.node.reboots() == 1u && n.node.runtime().running_version() == 2u &&
            n.node.runtime().ota().active_version == 2u;  // confirmed after the post-boot check
   }));
+  EXPECT_TRUE(blocked);
   EXPECT_EQ(n.node.reboots(), 1u);
   EXPECT_EQ(n.node.runtime().running_version(), 2u);
   EXPECT_EQ(n.node.runtime().ota().active_version, 2u);
@@ -574,6 +581,264 @@ TEST(CoapIngress, AnOldFailureNeverBlocksTheNextUpdate) {
     (void)report(fw::OtaState::kIdle, 3);
     EXPECT_EQ(state(), "done");
   }
+}
+
+// --- rollout rules (ADR 0021 stage 1d) ---
+
+// Three sensors of the same kind on one hub, which can restart on its data.
+class Rollout : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    std::ifstream in("contracts/manifests/properties/sample_backyard.yaml");
+    std::string yaml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string marker = "\ndevices:\n";
+    const auto at = yaml.find(marker);
+    ASSERT_NE(at, std::string::npos);
+    for (const char* id : {"s-1", "s-2", "s-3"}) {
+      yaml.insert(at + marker.size(),
+                  std::string("  - id: ") + id +
+                      "\n    property_id: house-01\n    board_id: sensor_node_v2\n"
+                      "    board_revision: rev-a\n    capabilities: [contact.open_state]\n"
+                      "    zone_id: hallway\n    position: {x: 2.2, y: 0.4}\n");
+    }
+    property_ = db_ + ".property.yaml";
+    std::ofstream(property_) << yaml;
+    ASSERT_TRUE(keys_.ok());
+    restart();
+    for (const char* version : {"2", "3", "4"}) {
+      talos::v1::FirmwareRelease m;
+      m.set_board_id("sensor_node_v2");
+      m.set_board_revision("rev-a");
+      m.set_version(version);
+      const std::string image(1000, version[0]);
+      ASSERT_TRUE(sign_release(m, image, keys_.value().seed_hex, "owner-2026"));
+      ASSERT_TRUE(hub->import_firmware(PrincipalId("owner"), m, image));
+    }
+  }
+  void restart() {
+    hub.reset();
+    sv::HubConfig h;
+    ASSERT_TRUE(codec::parse_yaml(R"(
+role: HUB_ROLE_HUB
+freshness_max_age_ms: 120000
+principals:
+  - {id: owner, kind: PRINCIPAL_KIND_HUMAN, max_risk: RISK_CLASS_SECURITY_CRITICAL}
+)",
+                                  h));
+    h.set_property_file(property_);
+    auto* key = h.add_firmware_signing_keys();
+    key->set_key_id("owner-2026");
+    key->set_public_key_hex(keys_.value().public_key_hex);
+    auto cfg = build_config(h, "");
+    ASSERT_TRUE(cfg.ok()) << cfg.error().message;
+    hub = std::make_unique<HubService>(
+        cfg.value(), SqliteJournal::open(db_).value(), clock, SqliteConfigStore::open(db_).value(),
+        SqliteFirmwareStore::open(db_).value(), [this] { return trusted; });
+  }
+  // "" if it started, otherwise the refusal's code.
+  std::string start(const std::string& device, std::uint32_t version, bool override_rules = false) {
+    api::CampaignRequest c;
+    c.set_device_id(device);
+    c.set_version(version);
+    c.set_override_rollout(override_rules);
+    auto r = hub->start_campaign(PrincipalId("owner"), c);
+    return r.ok() ? "" : r.error().code;
+  }
+  void report(const std::string& device, fw::OtaState state, std::uint32_t b) {
+    clock.advance(6'000);
+    fw::DeviceEvent e;
+    e.boot_epoch = 1;
+    e.seq = ++seq_[device];
+    e.kind = fw::EventKind::kOtaStatus;
+    e.a = static_cast<std::int32_t>(state);
+    e.b = b;
+    ASSERT_TRUE(hub->device_exchange(DeviceId(device), {e}, 600, true).ok());
+  }
+  void begin(const std::string& device) {
+    report(device, fw::OtaState::kIdle, 1);
+    report(device, fw::OtaState::kDownloading, 0);
+  }
+  void finish(const std::string& device, std::uint32_t version) {
+    report(device, fw::OtaState::kPendingVerify, version);
+    report(device, fw::OtaState::kIdle, version);
+  }
+  void pass_time(std::int64_t ms) {
+    clock.advance(ms);
+    hub->tick();
+  }
+  std::string state(const std::string& device) {
+    auto c = hub->campaign(DeviceId(device));
+    return c.ok() ? c.value().state() : "none";
+  }
+  static constexpr std::int64_t kDay = 24 * 3'600'000;
+
+  std::string db_ = temp_db();
+  std::string property_;
+  Result<KeyPair> keys_ = generate_keypair();
+  AtomicClock clock{1'800'000'000'000};
+  bool trusted = true;
+  std::unique_ptr<HubService> hub;
+  std::map<std::string, std::uint32_t> seq_;
+};
+
+TEST_F(Rollout, OneDeviceFirstThenASoakThenOneAtATime) {
+  ASSERT_EQ(start("s-1", 2), "");
+  EXPECT_EQ(start("s-2", 2), "rollout_busy");
+  begin("s-1");
+  EXPECT_EQ(start("s-2", 2), "rollout_busy");
+  finish("s-1", 2);
+  ASSERT_EQ(state("s-1"), "done");
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");
+  pass_time(kDay - 60'000);
+  report("s-1", fw::OtaState::kIdle, 2);  // healthy
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");
+  pass_time(90'000);
+  report("s-1", fw::OtaState::kIdle, 2);
+  ASSERT_EQ(start("s-2", 2), "");
+  EXPECT_EQ(start("s-3", 2), "rollout_busy");
+  begin("s-2");
+  finish("s-2", 2);
+  report("s-1", fw::OtaState::kIdle, 2);
+  EXPECT_EQ(start("s-3", 2), "");  // s-1's soak is enough
+  // The next version starts again with one device.
+  begin("s-3");
+  finish("s-3", 2);
+  ASSERT_EQ(start("s-3", 3), "");
+  begin("s-3");
+  finish("s-3", 3);
+  EXPECT_EQ(start("s-1", 3), "rollout_soaking");
+}
+
+TEST_F(Rollout, TheSoakNeedsTheFirstDeviceHealthyAndStillOnThatVersion) {
+  ASSERT_EQ(start("s-1", 2), "");
+  begin("s-1");
+  finish("s-1", 2);
+  pass_time(kDay + 60'000);
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");  // silent for a day
+  report("s-1", fw::OtaState::kIdle, 1);          // someone put the old version back
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");
+  report("s-1", fw::OtaState::kIdle, 2);
+  EXPECT_EQ(start("s-2", 2), "");
+}
+
+TEST_F(Rollout, AnyFailureStopsThatImageEverywhereButNotTheFix) {
+  ASSERT_EQ(start("s-1", 2), "");
+  begin("s-1");
+  report("s-1", fw::OtaState::kRolledBack, 1);
+  ASSERT_EQ(state("s-1"), "rolled_back");
+  EXPECT_EQ(start("s-2", 2), "rollout_halted");
+  EXPECT_EQ(start("s-1", 2), "rollout_halted");
+  EXPECT_EQ(start("s-1", 3), "");  // the fix isn't held up
+}
+
+// The crash fallback works after approval, days later perhaps.
+TEST_F(Rollout, AnApprovedImageThatKeepsCrashingStopsToo) {
+  for (const bool recovery : {false, true}) {
+    SCOPED_TRACE(recovery);
+    const std::uint32_t version = recovery ? 3 : 2;
+    ASSERT_EQ(start("s-1", version), "");
+    begin("s-1");
+    finish("s-1", version);
+    pass_time(kDay + 60'000);
+    report("s-1", recovery ? fw::OtaState::kRecovery : fw::OtaState::kRolledBack, recovery ? 0 : 1);
+    EXPECT_EQ(state("s-1"), "rolled_back");
+    EXPECT_EQ(start("s-2", version), "rollout_halted");
+    restart();
+    EXPECT_EQ(start("s-2", version), "rollout_halted");
+  }
+}
+
+TEST_F(Rollout, AHubRestartForgetsNothing) {
+  ASSERT_EQ(start("s-1", 2), "");
+  restart();
+  EXPECT_EQ(state("s-1"), "scheduled");
+  EXPECT_EQ(start("s-2", 2), "rollout_busy");
+  begin("s-1");
+  ASSERT_EQ(state("s-1"), "downloading");
+  restart();
+  EXPECT_EQ(state("s-1"), "downloading");
+  finish("s-1", 2);
+  ASSERT_EQ(state("s-1"), "done");
+  pass_time(kDay + 60'000);
+  restart();
+  EXPECT_EQ(state("s-1"), "done");
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");  // not heard from since the restart
+  report("s-1", fw::OtaState::kIdle, 2);
+  ASSERT_EQ(start("s-2", 2), "");
+  begin("s-2");
+  report("s-2", fw::OtaState::kFailed, 1);
+  restart();
+  EXPECT_EQ(state("s-2"), "failed");
+  EXPECT_EQ(start("s-3", 2), "rollout_halted");
+}
+
+// Without a battery-backed clock the Pi starts with the wrong time. Correcting it must
+// not look like a day of running.
+TEST_F(Rollout, AClockCorrectionIsNotASoak) {
+  trusted = false;
+  ASSERT_EQ(start("s-1", 2), "");
+  begin("s-1");
+  finish("s-1", 2);
+  ASSERT_EQ(state("s-1"), "done");
+  pass_time(3 * kDay);  // the correction
+  report("s-1", fw::OtaState::kIdle, 2);
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");
+  restart();
+  trusted = true;
+  pass_time(1'000);  // the soak starts here
+  report("s-1", fw::OtaState::kIdle, 2);
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");
+  pass_time(kDay);
+  report("s-1", fw::OtaState::kIdle, 2);
+  trusted = false;
+  EXPECT_EQ(start("s-2", 2), "rollout_soaking");
+  trusted = true;
+  EXPECT_EQ(start("s-2", 2), "");
+}
+
+// The rules must never be what stops an urgent fix.
+TEST_F(Rollout, TheOwnerCanOverrideEveryRuleAndRecoveryNeedsNoSoak) {
+  ASSERT_EQ(start("s-1", 2), "");
+  EXPECT_EQ(start("s-2", 2, true), "");  // busy
+  begin("s-1");
+  finish("s-1", 2);
+  begin("s-2");
+  finish("s-2", 2);
+  ASSERT_EQ(start("s-3", 2), "rollout_soaking");
+  EXPECT_EQ(start("s-3", 2, true), "");
+  begin("s-3");
+  report("s-3", fw::OtaState::kRolledBack, 1);
+  ASSERT_EQ(start("s-3", 2), "rollout_halted");
+  EXPECT_EQ(start("s-3", 2, true), "");
+  begin("s-3");
+  finish("s-3", 2);
+  // Only the owner, override or not.
+  api::CampaignRequest c;
+  c.set_device_id("s-1");
+  c.set_version(3);
+  c.set_override_rollout(true);
+  EXPECT_FALSE(hub->start_campaign(PrincipalId("rule:x"), c).ok());
+
+  ASSERT_EQ(start("s-1", 3), "");
+  begin("s-1");
+  finish("s-1", 3);
+  ASSERT_EQ(start("s-2", 3), "rollout_soaking");
+  report("s-2", fw::OtaState::kRecovery, 0);
+  EXPECT_EQ(start("s-2", 3), "");  // it's not sensing: a day's wait helps nobody
+}
+
+TEST_F(Rollout, AnUpdateInProgressHoldsUpTheHubsOwnOnlyWhileTheDeviceIsThere) {
+  const auto blocked = [&] { return hub->health().update_blockers_size() > 0; };
+  ASSERT_EQ(start("s-1", 2), "");
+  EXPECT_FALSE(blocked());
+  begin("s-1");
+  EXPECT_TRUE(blocked());
+  pass_time(16 * 60'000);
+  EXPECT_FALSE(blocked());  // gone silent
+  report("s-1", fw::OtaState::kPendingVerify, 2);
+  EXPECT_TRUE(blocked());
+  report("s-1", fw::OtaState::kIdle, 2);
+  EXPECT_FALSE(blocked());
 }
 
 // A node in recovery watches nothing. It must never look healthy, or like an

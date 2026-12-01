@@ -180,7 +180,10 @@ int http_status_for(const Error& e) {
   if (e.code == "forbidden" || e.code == "denied") return 403;
   if (e.code == "not_found") return 404;
   if (e.code == "unknown_principal") return 403;
-  if (e.code == "conflict" || e.code == "stale_revision") return 409;
+  if (e.code == "conflict" || e.code == "stale_revision" || e.code == "rollout_busy" ||
+      e.code == "rollout_halted" || e.code == "rollout_soaking") {
+    return 409;
+  }
   if (e.code == "rate_limited") return 429;
   // Nothing was stored: the caller must keep what it sent and try again.
   if (e.code == "storage_error" || e.code == kJournalUncertain || e.code == "clock_untrusted") {

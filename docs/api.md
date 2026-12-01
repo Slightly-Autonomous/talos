@@ -33,7 +33,7 @@ The API is JSON over HTTP using the protobuf JSON mapping. The schemas are in `c
 | POST | `/v1/devices/{id}/sequence/reset` | Forget the device's source positions (journaled `SourceReset`); owner only. Use after a poisoned boot epoch or a reflash, together with a key rotation (ADR 0008) |
 | POST | `/v1/firmware/releases` | `{manifest, image}`; Ed25519 signature from an owner key; owner only. Keyed by (board, revision, version); an existing release is never replaced (409); version is a build number 1..4294967295 |
 | GET | `/v1/firmware/releases` | Verified releases (signatures omitted) |
-| POST | `/v1/firmware/campaigns` | `{deviceId, version}`; owner only |
+| POST | `/v1/firmware/campaigns` | `{deviceId, version, overrideRollout}`; owner only. 409 `rollout_busy` (one device at a time), `rollout_soaking` (a new image must first run for 24 hours on one healthy device) or `rollout_halted` (the image failed on a device). `overrideRollout` skips these rules, for an urgent fix (ADR 0021) |
 | GET | `/v1/firmware/campaigns/{device}` | Campaign state |
 | GET | `/metrics` | Prometheus text, bounded labels |
 

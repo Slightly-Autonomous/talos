@@ -122,7 +122,7 @@ the software work. The review found faults in today's hub and firmware that matt
   - **Download:** a node whose download stalls sends a *new* progress report after 5 s, then at doubling intervals
     up to 40 s (a resend is a replay to the hub). It stays awake only for 120 s after progress in this boot, and
     the next offer resumes it. An unfinished download used to keep it awake for good. Campaigns
-    still live in hub memory: `hubctl` restarts them, and hub updates are refused during one.
+    lived in hub memory then. They're stored now (see Sensor updates).
 
 - **Item 3, device listener (2026-11-30):**
   - CoAP binds IPv4 or IPv6 (`IPV6_V6ONLY`). `coap.interface` is compared by name for every datagram, not bound:
@@ -270,11 +270,20 @@ that emulation on the chip, so it needs a board. CI fails if any other build tur
 If step 2 comes first, both the previous app and recovery are locked out for good. The board still runs and takes
 updates, but it has no last resort.
 
-**Still to do, before any real board takes an update:**
-1. The hub keeps the soak and the rollout order. A node never refuses a fix because it is "soaking": that could
-   lock it out.
-2. Tests on real boards, including the emulated-eFuse build. Then a canary that updates twice, before a wider rollout
-   (stage 6).
+**Rollout rules** (hub only, so they can't lock out a fix; `overrideRollout` skips them all):
+- One device updates at a time. A new image goes to one device first. Others wait until it has run there for 24 hours,
+  and that device must still be healthy and on that version. The owner starts each update.
+- If an image fails on any device, it stops for all of them, also when it's a crash loop after approval. Another image
+  isn't held up. A device in recovery needs no soak: it isn't sensing.
+- Campaigns and their results are stored (`firmware_campaigns`; older hubs ignore the table). Before, a hub restart
+  forgot them. If one can't be stored, it doesn't start.
+- The soak counts only from when the hub's time is trusted, so correcting the Pi's clock can't pass for a day.
+- The hub's own updates wait only for a device that is downloading or on trial, and was heard from in the last 15
+  minutes. Before, one campaign for an offline device blocked them for good.
+
+**Still to do, before any real board takes an update:** tests on real boards, including the emulated-eFuse build. Then a
+canary that updates twice, before a wider rollout (stage 6). The hub can't know that a canary needs a second update; that
+is a release step.
 
 ## Layout
 | Path | Holds |

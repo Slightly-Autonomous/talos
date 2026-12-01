@@ -181,8 +181,25 @@ class HubService {
     std::string image_sha256;
     std::string state = "scheduled";
     std::optional<Timestamp> last_offer;
+    std::int64_t soak_start_ms = 0;  // StoredCampaign
+    std::int64_t order = 0;
+    bool unsaved = false;  // changed, but not stored yet: tried again in tick()
+    bool active() const { return state != "done" && state != "failed" && state != "rolled_back"; }
   };
+  // Each device's current campaign. Stored, so a hub restart forgets nothing.
   std::map<DeviceId, Campaign> campaigns_;
+  std::optional<Timestamp> campaign_retry_at_;
+  // How long a new image must run on its first device before others may have it.
+  static constexpr Millis kRolloutSoak{24 * 3'600'000};
+  // An update on a device that has been silent this long doesn't hold up the hub's own.
+  static constexpr Millis kUpdateBlocks{15 * 60'000};
+  void save_campaign_locked(const DeviceId& device, Campaign& c);
+  void service_campaigns_locked();
+  // Why this image may not go to this device yet, or nothing. These rules live
+  // only in the hub, and the owner can override them, so they can't lock a fix out.
+  std::optional<Error> rollout_refusal_locked(const DeviceId& device, std::uint32_t version,
+                                              const std::string& image_sha256);
+  talos::api::v1::HealthListResponse device_health_locked() const;
   Metrics metrics_;
   Status authorize_owner(const PrincipalId& who) const;
   void note_ingest_locked(const DeviceId& device, const IngestResult& r, Timestamp now);

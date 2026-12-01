@@ -23,6 +23,22 @@ struct StoredRelease {
   std::string image;
 };
 
+// One device's update to one image. Kept for good: the rollout rules need to
+// know what each image did on each device, also after the hub restarts.
+struct StoredCampaign {
+  std::string device_id;
+  std::uint32_t version = 0;
+  std::string board_id;
+  std::string board_revision;  // the release's ("" = any revision)
+  std::string image_sha256;    // raw bytes
+  std::string state;
+  // When the device's soak of this image began; 0 = not yet (not done, or done
+  // while the hub's time couldn't be trusted).
+  std::int64_t soak_start_ms = 0;
+  // Rises with each campaign started; 0 = assign one. A device's highest is current.
+  std::int64_t order = 0;
+};
+
 // Strict build number: 1-10 ASCII digits, no sign, > 0 and <= UINT32_MAX.
 // Never wraps.
 Result<std::uint32_t> parse_release_version(const std::string& version);
@@ -45,6 +61,11 @@ class SqliteFirmwareStore {
                                         const std::string& board_revision,
                                         std::uint32_t version) const;
   std::vector<talos::v1::FirmwareRelease> list() const;
+
+  // Adds or updates the row for (device, image), and sets `c.order` if it's 0.
+  Status save_campaign(StoredCampaign& c);
+  // Oldest first. An error, never an empty list, if they can't be read.
+  Result<std::vector<StoredCampaign>> campaigns() const;
 
  private:
   explicit SqliteFirmwareStore(sqlite3* db) : db_(db) {}

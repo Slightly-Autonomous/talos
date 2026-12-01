@@ -161,6 +161,11 @@ int main(int argc, char** argv) {
   if (Status s = firmware.value()->put(release, "image"); !s) {
     return fail("firmware release", s.error());
   }
+  for (const char* state : {"scheduled", "done", "rolled_back"}) {
+    StoredCampaign c{"node-12", 2, "sensor_node_v2", "rev-a", std::string(32, *state), state,
+                     t.unix_ms, 0};
+    if (Status s = firmware.value()->save_campaign(c); !s) return fail("campaign", s.error());
+  }
 
   for (std::size_t i = 0; i < kinds.size(); ++i) {
     if (!kinds[i]) {
