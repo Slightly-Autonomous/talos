@@ -26,9 +26,9 @@ requirements:
   - id: REQ-004
     statement: Firmware can be factory flashed, OTA updated and recovered
     subsystem: firmware.ota
-    test: //firmware/sim:node_test (Ota.*, incl. power cut at every store write); tests/hil (boot/epoch) pending hardware
+    test: "simulation only: //firmware/sim:node_test (Ota.*, incl. power cut at every store write). NOT IMPLEMENTED on the ESP32-H2: its flash adapter refuses every update (ADR 0021, Sensor updates)"
     severity: critical
-    status: verified_sim
+    status: requested
     tl_sn_002: "applies: factory flash over the node's USB-C (USB Serial/JTAG) through one command, REQ-047"
   - id: REQ-005
     statement: Replay from the journal reproduces state exactly; snapshot plus tail equals full replay
@@ -395,4 +395,10 @@ requirements:
     subsystem: firmware
     test: //firmware/sim:supervision_test (AStalledDownloadAsksAgainThenLetsTheNodeSleep, AnUnfinishedDownloadDoesNotKeepARebootedNodeAwake)
     severity: high
+    status: verified_sim
+  - id: REQ-065
+    statement: The device listener serves IPv6 on one named interface; it drops datagrams from any other, stays up and reports a problem while that interface is missing, replies from the address the node used, and gives failed authentication one budget per /64 (per interface) but replays one per address
+    subsystem: server.coap
+    test: //server:coap_test (CoapIngressV6.*), //server:server_test (dev-mode listener check)
+    severity: critical
     status: verified_sim

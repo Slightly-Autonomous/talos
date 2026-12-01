@@ -1,15 +1,18 @@
 # Pinned inputs for the Raspberry Pi hub (ADR 0021). Each value was looked up, not guessed.
 # "unset" means its stage has not chosen it yet: a build must refuse to use it.
+# Shell syntax: scripts source this file.
 
 # Sensor firmware and the radio (RCP). ESP-IDF matches the CI container (.github/workflows/pr.yml).
 ESP_IDF_VERSION=v5.5.6
 # OpenThread submodule of that ESP-IDF tag (espressif/openthread), read from GitHub on 2026-11-30.
 ESP_IDF_OPENTHREAD_COMMIT=43cc05a9bcf780bd758bad53d897e2d88cf8cb75
 
-# Thread host (ot-daemon). Compatibility with the RCP is decided by Spinel/RCP API version, not by
-# an equal commit, and is proven in stage 2.
-OT_DAEMON_COMMIT=unset
+# Thread host (ot-daemon). It starts as the radio's own commit (Spinel RCP API 11). Compatibility is
+# decided by the RCP API version, not by an equal commit; stage 2 proves it in simulation and
+# stage 5 on the real radio.
+OT_DAEMON_REPO=https://github.com/espressif/openthread.git
+OT_DAEMON_COMMIT=43cc05a9bcf780bd758bad53d897e2d88cf8cb75
 
-# Pi OS and the container the hub is built in (stage 3).
+# Pi OS, and the image the hub and ot-daemon are built in (multi-arch index digest, 2026-11-30).
 PI_OS_RELEASE=trixie
-BUILD_IMAGE_DIGEST=unset
+BUILD_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

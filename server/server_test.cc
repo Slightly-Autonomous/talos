@@ -210,6 +210,11 @@ TEST(Config, DevModeRefusesNetworkHostsForHttpAndCoap) {
   c.mutable_coap()->set_listen_host("0.0.0.0");  // HTTP on loopback, CoAP exposed
   EXPECT_FALSE(check_dev_mode_hosts(c, "127.0.0.1", false));
   EXPECT_TRUE(check_dev_mode_hosts(c, "127.0.0.1", true));  // explicit override
+  c.mutable_coap()->set_listen_host("::");  // the Pi's: an interface is no exception
+  c.mutable_coap()->set_interface("wpan0");
+  EXPECT_FALSE(check_dev_mode_hosts(c, "127.0.0.1", false));
+  c.mutable_coap()->set_listen_host("::1");
+  EXPECT_TRUE(check_dev_mode_hosts(c, "127.0.0.1", false));
   c.set_dev_mode(false);
   EXPECT_TRUE(check_dev_mode_hosts(c, "0.0.0.0", false));
 }

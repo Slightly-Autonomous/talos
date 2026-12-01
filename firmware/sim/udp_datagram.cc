@@ -9,13 +9,25 @@
 namespace talos::fw::sim {
 
 UdpDatagram::UdpDatagram(const std::string& host, std::uint16_t port) {
-  fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+  sockaddr_storage addr{};
+  socklen_t len = 0;
+  int parsed = 0;
+  if (host.find(':') != std::string::npos) {
+    auto& a = reinterpret_cast<sockaddr_in6&>(addr);
+    a.sin6_family = AF_INET6;
+    a.sin6_port = htons(port);
+    len = sizeof a;
+    parsed = ::inet_pton(AF_INET6, host.c_str(), &a.sin6_addr);
+  } else {
+    auto& a = reinterpret_cast<sockaddr_in&>(addr);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    len = sizeof a;
+    parsed = ::inet_pton(AF_INET, host.c_str(), &a.sin_addr);
+  }
+  fd_ = ::socket(addr.ss_family, SOCK_DGRAM, 0);
   if (fd_ < 0) return;
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(port);
-  ::inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
-  if (::connect(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+  if (parsed != 1 || ::connect(fd_, reinterpret_cast<sockaddr*>(&addr), len) != 0) {
     ::close(fd_);
     fd_ = -1;
     return;

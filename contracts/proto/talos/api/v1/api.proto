@@ -45,7 +45,7 @@ message HealthResponse {
   uint32 config_revision = 7;
   // Stable codes only (this route is public): storage_failing,
   // journal_uncertain, disk_low, config_not_applied, coap_not_receiving,
-  // clock_untrusted, journal_ahead_of_clock.
+  // clock_untrusted, journal_ahead_of_clock, radio_interface_missing.
   repeated string problems = 8;
 }
 

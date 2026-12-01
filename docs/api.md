@@ -10,7 +10,7 @@ The API is JSON over HTTP using the protobuf JSON mapping. The schemas are in `c
 ## Public
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/health` | Public, always 200. `status` is `ok` or `degraded`, with `buildId`, `configRevision` and stable `problems` codes (ADR 0021): `storage_failing`, `journal_uncertain`, `disk_low`, `config_not_applied`, `coap_not_receiving`, `clock_untrusted`, `journal_ahead_of_clock` |
+| GET | `/v1/health` | Public, always 200. `status` is `ok` or `degraded`, with `buildId`, `configRevision` and stable `problems` codes (ADR 0021): `storage_failing`, `journal_uncertain`, `disk_low`, `config_not_applied`, `coap_not_receiving`, `clock_untrusted`, `journal_ahead_of_clock`, `radio_interface_missing` |
 
 ## Principals
 | Method | Path | Notes |

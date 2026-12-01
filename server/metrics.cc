@@ -46,6 +46,9 @@ std::string Metrics::prometheus() const {
           journal_append_failures);
   counter("talos_coap_receive_errors_total", "Errors reading the device socket.", "",
           coap_receive_errors);
+  counter("talos_coap_wrong_interface_total",
+          "Device datagrams dropped: not received on the configured interface.", "",
+          coap_wrong_interface);
   counter("talos_rule_errors_total",
           "Accepted observations with a rule whose command could not be recorded.", "",
           rule_errors);

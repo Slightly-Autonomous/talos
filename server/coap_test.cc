@@ -89,8 +89,8 @@ principals:
 };
 
 struct CoapNode {
-  explicit CoapNode(int port)
-      : udp("127.0.0.1", static_cast<std::uint16_t>(port)),
+  explicit CoapNode(int port, const std::string& host = "127.0.0.1")
+      : udp(host, static_cast<std::uint16_t>(port)),
         link(udp, "node-12", fw::wire::Key{kNodeKey.data(), kNodeKey.size()}),
         node(fw::sim::default_board(), 64 * 1024, &link) {
     node.poll_link = true;
@@ -453,6 +453,99 @@ TEST(CoapIngress, OnlyARunningReceiveLoopIsHealthy) {
   EXPECT_EQ(f.coap->problem(), std::optional<std::string>("coap_not_receiving"));
   CoapServer never_started(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1, 1);
   EXPECT_FALSE(never_started.alive());
+}
+
+#ifdef __APPLE__
+constexpr const char* kLoopback = "lo0";
+#else
+constexpr const char* kLoopback = "lo";
+#endif
+
+// Thread is IPv6 only: the real firmware reaches the hub over it. The node's
+// socket is connected, so it only hears replies from the address it sent to.
+TEST(CoapIngressV6, TheRealFirmwareReachesTheHubOnTheExpectedInterface) {
+  for (const std::string host : {"::1", "::"}) {
+    SCOPED_TRACE(host);
+    Fixture f;
+    CoapServer v6(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1000, 1000);
+    auto port = v6.bind(host, 0, kLoopback);
+    ASSERT_TRUE(port.ok()) << port.error().message;
+    v6.start();
+    EXPECT_EQ(v6.interface_problem(), std::nullopt);
+    CoapNode n(port.value(), "::1");
+    ASSERT_TRUE(n.udp.ok());
+    n.node.boot();
+    ASSERT_TRUE(pump_until(f, n, 2000, [&] { return journaled(*f.hub, "contact.state") >= 1; }));
+    n.node.gpio.set(0, true);
+    EXPECT_TRUE(pump_until(f, n, 2000, [&] { return journaled(*f.hub, "contact.opened") >= 1; }));
+    EXPECT_TRUE(pump_until(f, n, 2000, [&] { return n.node.runtime().queued() == 0; }));
+    EXPECT_EQ(n.link.rejected_replies(), 0u);
+    EXPECT_EQ(f.hub->metrics().coap_wrong_interface.load(), 0u);
+    v6.stop();
+  }
+}
+
+// The Thread interface is missing (radio unplugged): the hub still starts and
+// listens, says so, and takes nothing that arrives another way.
+TEST(CoapIngressV6, OtherInterfacesAreDroppedAndAMissingOneIsReported) {
+  Fixture f;
+  CoapServer v6(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1000, 1000);
+  auto port = v6.bind("::", 0, "wpan_absent0");
+  ASSERT_TRUE(port.ok()) << port.error().message;
+  v6.start();
+  EXPECT_EQ(v6.problem(), std::nullopt);  // listening: no reason to restart the hub
+  EXPECT_EQ(v6.interface_problem(), std::optional<std::string>("radio_interface_missing"));
+  CoapNode n(port.value(), "::1");
+  n.node.boot();
+  EXPECT_TRUE(
+      pump_until(f, n, 2000, [&] { return f.hub->metrics().coap_wrong_interface.load() >= 2; }));
+  EXPECT_EQ(f.hub->metrics().coap_frames_ok.load(), 0u);
+  EXPECT_EQ(journaled(*f.hub, "contact.state"), 0u);
+  v6.stop();
+}
+
+TEST(CoapIngressV6, ABadBindIsRefused) {
+  Fixture f;
+  CoapServer s(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1, 1);
+  EXPECT_FALSE(s.bind("0.0.0.0", 0, "wpan0").ok());  // IPv4 can't tell interfaces apart here
+  EXPECT_FALSE(s.bind("not:an:address", 0).ok());
+  EXPECT_FALSE(s.bind("::1", 0, std::string(64, 'x')).ok());
+}
+
+// One sender can use any address in its /64. Failed frames share a budget
+// across it; replays don't, because all nodes of a mesh share one /64.
+TEST(CoapIngressV6, FailuresShareTheirPrefixBudgetAndReplaysDoNot) {
+  Fixture f;
+  CoapServer limited(*f.hub, DeviceKeyMap{{"node-12", kNodeKey}}, 1, 2);
+  const std::vector<std::uint8_t> wrong(16, 0xAA);
+  auto peer = [](int i) { return "[fd00:1::" + std::to_string(i + 1) + "]:5683"; };
+  int refused = 0;
+  for (int i = 0; i < 20; ++i) {
+    refused +=
+        reply_code(limited.handle(request("node-12", wrong, static_cast<std::uint16_t>(100 + i), 1),
+                                  peer(i))) == coap::kTooManyRequests;
+  }
+  EXPECT_GE(refused, 17);
+  // Another prefix, and the same link-local address on another link, have their own.
+  EXPECT_EQ(reply_code(limited.handle(request("node-12", wrong, 200, 1), "[fd00:2::1]:5683")),
+            coap::kUnauthorized);
+  EXPECT_EQ(reply_code(limited.handle(request("node-12", wrong, 201, 1), "[fe80::1%4]:5683")),
+            coap::kUnauthorized);
+  EXPECT_EQ(reply_code(limited.handle(request("node-12", wrong, 202, 1), "[fe80::1%5]:5683")),
+            coap::kUnauthorized);
+  // The genuine node, in the flooder's own /64, gets through. Its frame
+  // replayed by a neighbour exhausts the neighbour's budget, not its own.
+  ASSERT_EQ(reply_code(limited.handle(request("node-12", kNodeKey, 300, 1), peer(50))),
+            coap::kChanged);
+  int throttled = 0;
+  for (int i = 0; i < 20; ++i) {
+    throttled += reply_code(limited.handle(
+                     request("node-12", kNodeKey, static_cast<std::uint16_t>(400 + i), 1),
+                     peer(60))) == coap::kTooManyRequests;
+  }
+  EXPECT_GE(throttled, 17);
+  EXPECT_EQ(reply_code(limited.handle(request("node-12", kNodeKey, 500, 1), peer(50))),
+            coap::kChanged);  // its own retransmission still gets its ACK
 }
 
 // One event of a frame can't be stored: none is ACKed, and the retry stores

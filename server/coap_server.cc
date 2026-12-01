@@ -1,11 +1,16 @@
+// macOS declares IPV6_RECVPKTINFO (RFC 3542) only with this, before any include.
+#define __APPLE_USE_RFC_3542
 #include "server/coap_server.h"
 
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstring>
+#include <optional>
 
 #include "codec/yaml_loader.h"
 #include "common/coap/coap.h"
@@ -48,23 +53,55 @@ CoapServer::CoapServer(HubService& hub, DeviceKeyMap keys, std::uint32_t rate, s
 
 CoapServer::~CoapServer() { stop(); }
 
-Result<int> CoapServer::bind(const std::string& host, int port) {
-  fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+Result<int> CoapServer::bind(const std::string& host, int port, const std::string& interface) {
+  ipv6_ = host.find(':') != std::string::npos;
+  if (!interface.empty() && !ipv6_) {
+    return Error{"bind_failed", "coap.interface needs an IPv6 listen_host (usually \"::\")"};
+  }
+  if (interface.size() >= IF_NAMESIZE) return Error{"bind_failed", "coap.interface is too long"};
+  interface_ = interface;
+  fd_ = ::socket(ipv6_ ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
   if (fd_ < 0) return Error{"bind_failed", "socket"};
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(static_cast<std::uint16_t>(port));
-  if (::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1 ||
-      ::bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+  auto failed = [&](const std::string& what) -> Result<int> {
     ::close(fd_);
     fd_ = -1;
-    return Error{"bind_failed", host + ":" + std::to_string(port)};
+    return Error{"bind_failed", what};
+  };
+  sockaddr_storage addr{};
+  socklen_t len = 0;
+  if (ipv6_) {
+    const int on = 1;
+    // V6ONLY: IPv4 peers must not appear as mapped addresses. PKTINFO: which
+    // interface and address each datagram came in on.
+    if (::setsockopt(fd_, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on) != 0 ||
+        ::setsockopt(fd_, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on, sizeof on) != 0) {
+      return failed("IPv6 socket options");
+    }
+    auto& a = reinterpret_cast<sockaddr_in6&>(addr);
+    a.sin6_family = AF_INET6;
+    a.sin6_port = htons(static_cast<std::uint16_t>(port));
+    len = sizeof a;
+    if (::inet_pton(AF_INET6, host.c_str(), &a.sin6_addr) != 1) return failed(host);
+  } else {
+    auto& a = reinterpret_cast<sockaddr_in&>(addr);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<std::uint16_t>(port));
+    len = sizeof a;
+    if (::inet_pton(AF_INET, host.c_str(), &a.sin_addr) != 1) return failed(host);
+  }
+  if (::bind(fd_, reinterpret_cast<sockaddr*>(&addr), len) != 0) {
+    return failed(host + ":" + std::to_string(port));
   }
   timeval tv{0, 200'000};  // wake regularly to notice stop()
   ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  socklen_t len = sizeof addr;
   ::getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len);
-  return static_cast<int>(ntohs(addr.sin_port));
+  return static_cast<int>(ntohs(ipv6_ ? reinterpret_cast<sockaddr_in6&>(addr).sin6_port
+                                      : reinterpret_cast<sockaddr_in&>(addr).sin_port));
+}
+
+std::optional<std::string> CoapServer::interface_problem() const {
+  if (interface_.empty() || ::if_nametoindex(interface_.c_str()) != 0) return std::nullopt;
+  return "radio_interface_missing";
 }
 
 namespace {
@@ -103,10 +140,17 @@ void CoapServer::loop() {
   std::vector<std::uint8_t> buf(2048);
   while (running_) {
     last_turn_ms_ = steady_ms();
-    sockaddr_in from{};
-    socklen_t flen = sizeof from;
-    const ssize_t n =
-        ::recvfrom(fd_, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &flen);
+    sockaddr_storage from{};
+    alignas(cmsghdr) unsigned char control[256];
+    iovec iov{buf.data(), buf.size()};
+    msghdr msg{};
+    msg.msg_name = &from;
+    msg.msg_namelen = sizeof from;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof control;
+    const ssize_t n = ::recvmsg(fd_, &msg, 0);
     if (n < 0) {
       // The timeout that lets this loop notice stop() is not an error.
       if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
@@ -120,15 +164,80 @@ void CoapServer::loop() {
     }
     receive_errors_ = 0;
     if (n == 0) continue;
-    char ip[INET_ADDRSTRLEN] = {};
-    ::inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
-    const std::string peer = std::string(ip) + ":" + std::to_string(ntohs(from.sin_port));
-    auto reply = handle({buf.begin(), buf.begin() + n}, peer);
-    if (!reply.empty()) {
-      ::sendto(fd_, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr*>(&from), flen);
+    if (msg.msg_flags & MSG_TRUNC) continue;  // larger than any frame we accept
+    std::optional<in6_pktinfo> local;
+    std::string peer;
+    if (ipv6_) {
+      for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_PKTINFO) {
+          local.emplace();
+          std::memcpy(&*local, CMSG_DATA(c), sizeof *local);
+        }
+      }
+      if (!interface_.empty()) {
+        char name[IF_NAMESIZE] = {};
+        if (!local || !::if_indextoname(local->ipi6_ifindex, name) || interface_ != name) {
+          ++hub_.metrics().coap_wrong_interface;
+          continue;
+        }
+      }
+      if (local && IN6_IS_ADDR_MULTICAST(&local->ipi6_addr)) continue;  // never answer those
+      const auto& a = reinterpret_cast<const sockaddr_in6&>(from);
+      char ip[INET6_ADDRSTRLEN] = {};
+      ::inet_ntop(AF_INET6, &a.sin6_addr, ip, sizeof ip);
+      peer = std::string("[") + ip;
+      if (a.sin6_scope_id != 0) peer += "%" + std::to_string(a.sin6_scope_id);
+      peer += "]:" + std::to_string(ntohs(a.sin6_port));
+    } else {
+      const auto& a = reinterpret_cast<const sockaddr_in&>(from);
+      char ip[INET_ADDRSTRLEN] = {};
+      ::inet_ntop(AF_INET, &a.sin_addr, ip, sizeof ip);
+      peer = std::string(ip) + ":" + std::to_string(ntohs(a.sin_port));
     }
+    auto reply = handle({buf.begin(), buf.begin() + n}, peer);
+    if (reply.empty()) continue;
+    // Answer from the address the node sent to. A host with several addresses
+    // could pick another, and the node would drop a reply from a stranger.
+    iovec out{reply.data(), reply.size()};
+    msghdr answer{};
+    answer.msg_name = &from;
+    answer.msg_namelen = msg.msg_namelen;
+    answer.msg_iov = &out;
+    answer.msg_iovlen = 1;
+    alignas(cmsghdr) unsigned char source[CMSG_SPACE(sizeof(in6_pktinfo))] = {};
+    if (local) {
+      answer.msg_control = source;
+      answer.msg_controllen = sizeof source;
+      cmsghdr* c = CMSG_FIRSTHDR(&answer);
+      c->cmsg_level = IPPROTO_IPV6;
+      c->cmsg_type = IPV6_PKTINFO;
+      c->cmsg_len = CMSG_LEN(sizeof(in6_pktinfo));
+      std::memcpy(CMSG_DATA(c), &*local, sizeof *local);
+    }
+    ::sendmsg(fd_, &answer, 0);
   }
 }
+
+namespace {
+// The bucket for frames that fail authentication. An IPv6 sender can use any
+// address in its /64, so those share one. It never limits a genuine node:
+// only frames without a valid tag spend it. (Replays stay per address: every
+// node of a Thread mesh shares a /64, and one replayer must not cost the
+// others their ACKs.)
+std::string failure_key(const std::string& peer_host) {
+  if (peer_host.empty() || peer_host.front() != '[') return peer_host;
+  const auto end = peer_host.find_first_of("%]");
+  in6_addr a{};
+  if (end == std::string::npos ||
+      ::inet_pton(AF_INET6, peer_host.substr(1, end - 1).c_str(), &a) != 1) {
+    return peer_host;
+  }
+  std::memset(a.s6_addr + 8, 0, 8);
+  char prefix[INET6_ADDRSTRLEN] = {};
+  ::inet_ntop(AF_INET6, &a, prefix, sizeof prefix);
+  return std::string(prefix) + "/64" + peer_host.substr(end);
+}
+}  // namespace
 
 bool CoapServer::allow(std::map<std::string, Bucket>& buckets, const std::string& key) {
   const auto now = std::chrono::steady_clock::now();
@@ -194,7 +303,7 @@ std::vector<std::uint8_t> CoapServer::handle(const std::vector<std::uint8_t>& da
   // Frames that fail authentication spend a separate per-peer bucket instead.
   const std::string peer_host = peer.substr(0, peer.rfind(':'));
   auto unauthorized = [&] {
-    if (!allow(failure_buckets_, peer_host)) {
+    if (!allow(failure_buckets_, failure_key(peer_host))) {
       ++hub_.metrics().coap_rate_limited;
       return reply(coap::kTooManyRequests, 0);
     }

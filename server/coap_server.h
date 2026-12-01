@@ -44,8 +44,13 @@ class CoapServer {
   CoapServer(const CoapServer&) = delete;
   CoapServer& operator=(const CoapServer&) = delete;
 
-  // Binds UDP; port 0 picks a free port. Returns the bound port.
-  Result<int> bind(const std::string& host, int port);
+  // Binds UDP; port 0 picks a free port. Returns the bound port. `host` is an
+  // IPv4 or IPv6 address (an IPv6 socket takes no IPv4 traffic). With
+  // `interface`, which needs IPv6, datagrams that arrived on any other
+  // interface are dropped (ADR 0021). It is checked by name per datagram, not
+  // bound: binding would fail the whole hub when the Thread radio is
+  // unplugged, and go deaf when its interface is recreated.
+  Result<int> bind(const std::string& host, int port, const std::string& interface = {});
   void start();
   // True while the receive loop is turning over (it wakes every 200 ms even
   // with no traffic). False when it has hung, died or was never started.
@@ -53,9 +58,13 @@ class CoapServer {
   // Health probe: "coap_not_receiving" when not alive, or when the socket
   // keeps failing. Silence from the radio is not a problem here.
   std::optional<std::string> problem() const;
+  // Health probe: "radio_interface_missing" while `interface` doesn't exist.
+  std::optional<std::string> interface_problem() const;
   void stop();
 
   // Exposed for tests: handles one datagram and returns the reply bytes.
+  // `peer` is "1.2.3.4:5683" or "[fd00::1]:5683" ("[fe80::1%4]:5683" when
+  // link-local: the same address on two links is two peers).
   std::vector<std::uint8_t> handle(const std::vector<std::uint8_t>& datagram,
                                    const std::string& peer);
 
@@ -93,6 +102,8 @@ class CoapServer {
   std::map<std::string, RecentTags> recent_tags_;  // per device
   std::deque<CachedReply> cache_;
   int fd_ = -1;
+  bool ipv6_ = false;
+  std::string interface_;  // empty: any
   std::atomic<bool> running_{false};
   std::atomic<std::int64_t> last_turn_ms_{0};  // steady clock; 0 = never started
   std::atomic<int> receive_errors_{0};         // in a row

@@ -146,6 +146,11 @@ message CoapConfig {
   string device_keys_file = 4;
   uint32 rate_per_second = 5;
   uint32 burst = 6;
+  // Only accept datagrams that arrived on this network interface, by name (the
+  // Pi hub's Thread interface is wpan0). Needs an IPv6 listen_host, usually
+  // "::". The interface may be missing or recreated while the hub runs.
+  // Empty: any interface.
+  string interface = 7;
 }
 
 message DeviceKey {

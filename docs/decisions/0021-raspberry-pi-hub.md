@@ -18,7 +18,8 @@ the software work. The review found faults in today's hub and firmware that matt
    Sensors only talk to the hub on the same Pi, so the mesh is not routed to the LAN. If `ot-daemon`
    fails stage 2, the fallback is OTBR on the host with routing and NAT64 off.
    - The hub gets a fixed extra address on `wpan0`: the dataset's mesh-local prefix plus a fixed,
-     non-reserved interface id. A helper restores it and starts Thread after every daemon start.
+     non-reserved interface id. A helper restores it and starts Thread after every daemon start. It adds
+     the address in Linux, and `ot-daemon` copies it. Added in OpenThread, it never reached Linux.
    - CoAP listens on `[::]:5683` (`IPV6_V6ONLY`). It checks the receiving interface, and default-drop
      nftables allow that port on `wpan0` only. A missing radio or firewall is a reported
      fault; it never stops the hub (`Wants=`, not `Requires=`).
@@ -58,7 +59,8 @@ the software work. The review found faults in today's hub and firmware that matt
      and no owner, device or signing keys. It can stage releases and run one fixed `apply` command.
      The Pi installs only a manifest the owner signed (`ssh-keygen -Y`, hardware-backed key) for a
      newer version. App bundles carry no units, hooks or updater.
-   - Nodes do not verify the hub's release signature, so Pi root can serve them unsigned firmware. Secure
+   - Nodes do not verify the hub's release signature, so once sensor OTA exists (it doesn't on real
+     boards, see Sensor updates), Pi root can serve them unsigned firmware. Secure
      Boot with a key Claude can't use is that boundary. Burning its eFuses is the owner's decision.
 8. **Access.** SSH with keys only, over the LAN, with a host key verified out of band. No port forwarding. The
    API stays on loopback (`ssh -L` from the Mac) until there is TLS or an owner-controlled VPN (ADR 0015).
@@ -123,6 +125,27 @@ the software work. The review found faults in today's hub and firmware that matt
     the next offer resumes it. An unfinished download used to keep it awake for good. Campaigns
     still live in hub memory: `hubctl` restarts them, and hub updates are refused during one.
 
+- **Item 3, device listener (2026-11-30):**
+  - CoAP binds IPv4 or IPv6 (`IPV6_V6ONLY`). `coap.interface` is compared by name for every datagram, not bound:
+    binding would stop the hub with the radio unplugged, and go deaf when `wpan0` is recreated. Datagrams from other
+    interfaces are counted (`coap_wrong_interface`) and dropped, as are multicast and truncated ones.
+  - Replies come from the address the node used. A missing interface is the health problem
+    `radio_interface_missing`; it doesn't affect the watchdog.
+  - Failed authentication has one budget per /64 and interface, so an attacker can't get more by changing
+    addresses. All mesh nodes share a /64, so replays keep one budget per address.
+
+## Sensor updates: not implemented on real boards
+Found 2026-11-30, after the review; both red teams and the stage list missed it. The simulator has working
+flash, and REQ-004 said `verified_sim`, which hid that the ESP32-H2 `Flash` adapter is a stub (ADR 0013).
+- **Today:** a real board refuses every update. Nothing in the firmware sets the boot slot. A trial image has no
+  deadline, so it rolls back only if something reboots the board. One hub ACK (with the board's safe state
+  reached) confirms it, without proof that it can install another update.
+- **Rule:** no real board gets a wireless update until the real flash path passes tests on real boards.
+- **Proposed stage 1d, waiting for the owner's approval:** real flash and boot-slot switching; a version becomes
+  permanent only after it shows it can install another update; trial deadlines that survive a freeze;
+  fallback after repeated crashes; a never-overwritten recovery image if it fits; CI upgrade-chain and
+  bad-image tests; and a real-board test before each release. Stage 6 depends on it.
+
 ## Layout
 | Path | Holds |
 |---|---|
@@ -147,7 +170,7 @@ the software work. The review found faults in today's hub and firmware that matt
 | 3 Build and updates | A forced stop at every update step recovers; N-1 reads N's data |
 | 4 Pi without the radio | 20 power cuts; full card, clock steps, Wi-Fi loss, rollback and restore |
 | 5 Radio and sensors | One board, then three: alerts, outages, range, reconnects |
-| 6 Sensor updates | One canary, then three; 7-day soak (bench-ready, not alarm-ready) |
+| 6 Sensor updates | Needs real-board OTA first (see Sensor updates). One canary, then three; 7-day soak (bench-ready, not alarm-ready) |
 | 7 Home | Trust changes drilled, RTC and siren fitted, another 7-day soak. Every sensor triggers the siren offline |
 
 ## Open

@@ -182,13 +182,15 @@ int main(int argc, char** argv) {
     const std::string coap_host =
         hub_cfg.coap().listen_host().empty() ? host : hub_cfg.coap().listen_host();
     auto coap_port = coap->bind(
-        coap_host, static_cast<int>(hub_cfg.coap().port() ? hub_cfg.coap().port() : 5683));
+        coap_host, static_cast<int>(hub_cfg.coap().port() ? hub_cfg.coap().port() : 5683),
+        hub_cfg.coap().interface());
     if (!coap_port) {
       std::fprintf(stderr, "could not bind CoAP: %s\n", coap_port.error().message.c_str());
       return 2;
     }
     coap->start();
     hub.add_health_probe([c = coap.get()] { return c->problem(); });
+    hub.add_health_probe([c = coap.get()] { return c->interface_problem(); });
     std::printf("CoAP device ingress on udp %s:%d\n", coap_host.c_str(), coap_port.value());
   }
   std::string jwt_secret;
