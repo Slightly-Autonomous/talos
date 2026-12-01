@@ -43,6 +43,9 @@ jobs:
       - name: The previous hub release can read this build's data
         if: matrix.config == 'default'
         run: deploy/tests/previous_release_test.sh --config=ci
+      - name: Sensor updates between this build and the previous release
+        if: matrix.config == 'default'
+        run: firmware/tests/run_update_chain.sh --config=ci
       - name: Bench tools against the virtual board
         # tools/hil and tools/bench drive firmware/sim:bench_node exactly as they drive a real
         # board over USB, including the serial bridge into a real hub.

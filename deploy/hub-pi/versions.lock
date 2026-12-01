@@ -27,3 +27,12 @@ BAZELISK_SHA256_AMD64=e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b
 # (or, on the first deploy, the one installed). Nothing is deployed yet: 2d893da is the first
 # tested release build with check-data.
 PREVIOUS_HUB_RELEASE=2d893da1c60d31d91ea00e8843205fd02e1c8b07
+# Whether that hub serves an update's proof (ADR 0021 stage 1d). With one that doesn't, no new
+# sensor firmware may become permanent. "yes" once PREVIOUS_HUB_RELEASE is a2b470c or later.
+PREVIOUS_HUB_SERVES_PROOF=no
+
+# The sensor firmware that new builds must work with: CI has both take turns on one board's
+# storage (firmware/tests/run_update_chain.sh). Update it with each firmware release, to the oldest
+# one still on any board, as its app or as its recovery program (updates never replace that
+# one). No board has been provisioned yet: this is the first commit with the test programs.
+PREVIOUS_FIRMWARE_RELEASE=10b70384a88d2d7f943bf294ecc741e07fbc1f80

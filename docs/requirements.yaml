@@ -444,6 +444,18 @@ requirements:
     test: "//firmware/sim:ota_boot_test (RecoveryProgram.*, power cut before every stored change), //server:coap_test (RecoveryIsAFaultAndAFailedFixIsNotOfferedAgain), ESP32-H2 CI build; real boards pending"
     severity: critical
     status: verified_sim
+  - id: REQ-074
+    statement: A firmware release and the previous one can each run on what the other stored (update record, identity, key, Thread settings), through this hub and the previous one, including going back after a crash loop and the old recovery program fixing a newer board; a failed update never blocks the next one
+    subsystem: firmware.ota
+    test: "firmware/tests/run_update_chain.sh (CI, separate builds and real hubs), //server:coap_test (AnOldFailureNeverBlocksTheNextUpdate); real boards pending"
+    severity: critical
+    status: verified_sim
+  - id: REQ-075
+    statement: With anti-rollback and three slots, no power cut during an update or a recovery strands a node, nothing is burned before a version has proved itself, and emulated eFuses can't reach any build but the bench one
+    subsystem: firmware.ota
+    test: "//firmware/sim:ota_boot_test (*WithAntiRollback*, AntiRollback.*; bootloader model), firmware/tools/check_flash.py in the ESP32-H2 CI job; a board with emulated eFuses is required before any production board"
+    severity: critical
+    status: verified_sim
   - id: REQ-070
     statement: The flash layout is the same in development and production and never changes after provisioning, and every image leaves at least 15 % of its slot free; until real-board tests pass, normal builds refuse every wireless update
     subsystem: firmware.ota

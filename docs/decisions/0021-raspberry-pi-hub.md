@@ -244,11 +244,37 @@ before any production board**. Of the slots, the bootloader tries `ota_2` last. 
   power cut, because that clears the crash score.
 - CI fails unless the production app and recovery images have the same secure version.
 
+**Across versions** (`firmware/tests/update_chain.py`, in CI): separate firmware builds, this one and
+`PREVIOUS_FIRMWARE_RELEASE`, take turns on one board's storage. They use real hubs, this one and
+`PREVIOUS_HUB_RELEASE`, with signed releases over UDP. Until the first firmware release, the pin is the first commit
+with the test programs. Both builds must read each other's update record, identity, key and Thread settings. It covers
+several updates in a row, a hub that doesn't serve the proof, and bad images. It also covers going back to the old
+build after a crash loop, and the **old** recovery program fixing a newer board. Builds with a changed update record, or
+with the identity in a new place, fail it.
+- **It found two hub faults.** A node reports its last failure until its next update starts, and the hub took that as
+  the new campaign's result. After one bad download, every later campaign failed without an offer, also after restarts.
+  After a rollback, a fix could be cancelled right after it was offered. A failure now counts only once
+  that campaign has started downloading.
+
+**Anti-rollback with three slots:** every power-cut test also runs with anti-rollback on in the bootloader model. In
+the ESP-IDF source, choosing a slot works for any number of slots. Still needed: **a board test before any production
+board is provisioned**. `sdkconfig.efuse_test` builds a bench-only image with ESP-IDF's emulated eFuses. ESP-IDF runs
+that emulation on the chip, so it needs a board. CI fails if any other build turns emulation on.
+
+**Raising the secure version** is an owner decision, and can't be undone. The model shows why the order matters:
+1. Replace the recovery image on **every** board over USB with one that has the new secure version. Until step 2 is done,
+   recovery can install only images with the new version. If it starts an install, it burns that version, and the
+   board's own apps can't start again.
+2. Then release an app with the new version. Nothing is burned until it has passed its trial and proof.
+
+If step 2 comes first, both the previous app and recovery are locked out for good. The board still runs and takes
+updates, but it has no last resort.
+
 **Still to do, before any real board takes an update:**
 1. The hub keeps the soak and the rollout order. A node never refuses a fix because it is "soaking": that could
    lock it out.
-2. Tests across versions (N-1 to N to N+1, old and new hubs, saved data, bad images), and emulated eFuses.
-3. Tests on real boards, then a canary that updates twice, before a wider rollout (stage 6).
+2. Tests on real boards, including the emulated-eFuse build. Then a canary that updates twice, before a wider rollout
+   (stage 6).
 
 ## Layout
 | Path | Holds |
