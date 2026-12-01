@@ -152,10 +152,16 @@ extern "C" void app_main(void) {
     if (esp_pm_configure(&pm) == ESP_OK) pm_light = on;
   };
   PowerProfile profile_applied = board.power_profile;
+  bool was_attached = false;
   for (;;) {
     if (const std::size_t n = reader.poll()) {
       if (!serial_net.push_line(reader.line(), n)) diag.handle_line(reader.line(), console);
       if (diag.reboot_requested()) esp_restart();
+    }
+    if (on_thread) {
+      const bool attached = thread_net.attached();
+      if (attached && !was_attached) runtime.on_link_attached();
+      was_attached = attached;
     }
     runtime.step();
     if (runtime.reboot_requested()) esp_restart();

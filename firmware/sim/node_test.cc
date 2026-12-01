@@ -209,11 +209,15 @@ TEST(Pir, RisingAndFallingEdgesAfterWarmUp) {
   n.run_for(100);
   n.gpio.set(0, false);
   n.run_for(10);
+  // The clear waits until the hub has acknowledged the motion (ADR 0021).
   auto m = of_kind(n.drain_and_ack(), EventKind::kMotion);
-  ASSERT_EQ(m.size(), 2u);
+  ASSERT_EQ(m.size(), 1u);
   EXPECT_TRUE(m[0].flag);
   EXPECT_EQ(m[0].priority, Priority::kP0Critical);
-  EXPECT_FALSE(m[1].flag);
+  n.run_for(10);
+  m = of_kind(n.drain_and_ack(), EventKind::kMotion);
+  ASSERT_EQ(m.size(), 1u);
+  EXPECT_FALSE(m[0].flag);
 }
 
 TEST(Pir, WarmUpChatterIsNeverMotion) {
@@ -896,6 +900,66 @@ TEST(Delivery, QueuePressureDropsLowPriorityBeforeCritical) {
   q.for_each([&](const DeviceEvent& e) { kept.push_back(e.seq); });
   std::sort(kept.begin(), kept.end());
   EXPECT_EQ(kept, (std::vector<std::uint32_t>{2, 4, 5, 6}));
+}
+
+DeviceEvent door(std::uint32_t epoch, std::uint32_t seq, bool open, bool report = false,
+                 std::uint8_t slot = 0) {
+  DeviceEvent e;
+  e.boot_epoch = epoch;
+  e.seq = seq;
+  e.slot = slot;
+  e.kind = EventKind::kContact;
+  e.flag = open;
+  e.b = report ? 1 : 0;
+  e.priority = open && !report ? Priority::kP0Critical : Priority::kP1State;
+  return e;
+}
+
+// ADR 0021: an opening waits in backoff while its closing goes out. The hub
+// then holds "closed", files the opening as history, and never alarms.
+TEST(Delivery, AClearOrAStateReportWaitsForItsAlert) {
+  for (const DeviceEvent& later : {door(1, 2, false), door(1, 2, true, true),
+                                   door(2, 1, false, true), door(2, 1, true, true)}) {
+    SCOPED_TRACE(testing::Message() << later.boot_epoch << "/" << later.flag << "/" << later.b);
+    EventQueue<8> q;
+    q.push(later);  // pushed first: order comes from (epoch, seq), not the queue
+    q.push(door(1, 1, true));
+    auto* s = q.next_due(0);
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->event, door(1, 1, true));
+    q.mark_sent(*s, 0);
+    EXPECT_EQ(q.next_due(0), nullptr);  // unacknowledged: the other one still waits
+    EXPECT_EQ(q.earliest_due(), std::optional<TimeMs>(EventQueue<8>::kInitialBackoffMs));
+    EXPECT_TRUE(q.ack(1, 1));
+    s = q.next_due(0);
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->event, later);
+    EXPECT_EQ(q.earliest_due(), std::optional<TimeMs>(0));
+  }
+}
+
+TEST(Delivery, AlertsAndOtherSourcesNeverWait) {
+  EventQueue<8> q;
+  q.push(door(1, 1, true));
+  EXPECT_FALSE(q.waits(door(1, 2, true)));             // a new alert
+  EXPECT_FALSE(q.waits(door(1, 2, false, false, 1)));  // another slot
+  EXPECT_FALSE(q.waits(door(0, 9, false)));            // older than the alert
+  EXPECT_TRUE(q.waits(door(1, 2, false)));
+  EventQueue<8> cleared;
+  cleared.push(door(1, 1, false));
+  EXPECT_FALSE(cleared.waits(door(1, 2, true)));  // never behind an old clear
+
+  // A tamper cause is one source of the node, whatever slot sensed it.
+  auto tamper = [](std::uint32_t seq, TamperCause cause, bool open, std::uint8_t slot) {
+    DeviceEvent e = door(1, seq, open, false, slot);
+    e.kind = EventKind::kTamper;
+    e.a = static_cast<std::int32_t>(cause);
+    return e;
+  };
+  EventQueue<8> t;
+  t.push(tamper(1, TamperCause::kMagnetDefeat, true, 0));
+  EXPECT_TRUE(t.waits(tamper(2, TamperCause::kMagnetDefeat, false, 1)));
+  EXPECT_FALSE(t.waits(tamper(2, TamperCause::kEnclosure, false, kNoSlot)));
 }
 
 TEST(Delivery, LowerPriorityNeverEvictsHigher) {

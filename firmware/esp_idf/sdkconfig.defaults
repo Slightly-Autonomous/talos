@@ -30,6 +30,10 @@ CONFIG_OPENTHREAD_ENABLED=y
 CONFIG_OPENTHREAD_RADIO_NATIVE=y
 CONFIG_OPENTHREAD_MTD=y
 CONFIG_OPENTHREAD_CLI=n
+# Caps the reattach delay at 1 minute instead of 20 (ADR 0021).
+CONFIG_OPENTHREAD_HEADER_CUSTOM=y
+CONFIG_OPENTHREAD_CUSTOM_HEADER_PATH="openthread"
+CONFIG_OPENTHREAD_CUSTOM_HEADER_FILE_NAME="talos_openthread_config.h"
 # eventfd backs the OpenThread mainloop.
 CONFIG_VFS_SUPPORT_SELECT=y
 # Automatic light sleep between steps (sleep_policy.h kLight) and radio sleep

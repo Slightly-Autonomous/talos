@@ -108,6 +108,21 @@ the software work. The review found faults in today's hub and firmware that matt
     depend on the disk or the radio.
   - Not covered: a hang in the HTTP server alone, and JWT expiry while time is untrusted (the Pi uses local tokens).
 
+- **Sensor firmware (2026-11-30):**
+  - **Order:** a clear or a state report (motion, contact, tamper) waits until every older alert from its
+    source is acknowledged. Overtaking one made the hub file the alert as history and never alarm. Order comes
+    from `(boot_epoch, seq)`, so it holds across a reboot. Alerts never wait, and a waiting event is never "due",
+    so it adds no wakeups of its own. The source is the hub capability: a tamper cause is one for the whole node.
+  - **Reattach:** OpenThread's attach backoff is capped at 60 s (default 20 min) with 5 s of jitter, through
+    ESP-IDF's custom header (`firmware/esp_idf/openthread/`). On each detached-to-attached edge the node
+    sends its waiting events at once, at most every 10 s; in an outage that is one probe with its most
+    important event. The battery cost and real reattach times need the bench, and OTNS
+    runs with the hub's router down are stage 2 work.
+  - **Download:** a node whose download stalls sends a *new* progress report after 5 s, then at doubling intervals
+    up to 40 s (a resend is a replay to the hub). It stays awake only for 120 s after progress in this boot, and
+    the next offer resumes it. An unfinished download used to keep it awake for good. Campaigns
+    still live in hub memory: `hubctl` restarts them, and hub updates are refused during one.
+
 ## Layout
 | Path | Holds |
 |---|---|

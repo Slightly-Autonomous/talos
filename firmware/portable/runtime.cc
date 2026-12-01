@@ -435,6 +435,10 @@ void NodeRuntime::boot() {
   probe_backoff_ms_ =
       outage_ ? std::clamp(rs.probe_backoff_ms, kProbeMinMs, kProbeMaxMs) : kProbeMinMs;
   next_probe_ms_ = t0;
+  attach_acted_ms_ = kNever;
+  ota_awake_until_ = 0;
+  ota_nudge_at_ = kNever;
+  ota_nudge_backoff_ms_ = kOtaNudgeMs;
   // Indicators: a wake keeps "joined" if the hub was answering before the sleep.
   hub_heard_ = warm && !outage_;
   tamper_ = TamperDebouncer{};
@@ -551,6 +555,13 @@ void NodeRuntime::emit_ota_status(Priority priority) {
   const OtaRecord& r = ota_.record();
   // b: next wanted byte while downloading, otherwise the running version.
   const std::uint32_t b = r.state == OtaState::kDownloading ? r.received : ota_.running_version();
+  if (r.state == OtaState::kDownloading) {
+    // Only the newest progress matters: nudges must not pile up in an outage.
+    queue_.remove_if([](const DeviceEvent& q) {
+      return q.kind == EventKind::kOtaStatus &&
+             q.a == static_cast<std::int32_t>(OtaState::kDownloading);
+    });
+  }
   emit(kNoSlot, EventKind::kOtaStatus, priority, false, static_cast<std::int32_t>(r.state), b);
 }
 
@@ -1052,9 +1063,11 @@ SleepPlan NodeRuntime::sleep_plan(bool console_active) const {
   in.external_power = external_power_;
   in.sends_pending = queue_.size() > 0;
   in.console_active = console_active;
-  in.busy = downlink_more_ || ota_.record().state == OtaState::kDownloading || tamper_.pending() ||
-            button_.pending() || user_.pending() || lamp_test_active() ||
-            mount_rebaseline_at_ != kNever || mount_check_at_ != kNever || service_mode();
+  const bool downloading =
+      ota_.record().state == OtaState::kDownloading && p_.clock.now_ms() < ota_awake_until_;
+  in.busy = downlink_more_ || downloading || tamper_.pending() || button_.pending() ||
+            user_.pending() || lamp_test_active() || mount_rebaseline_at_ != kNever ||
+            mount_check_at_ != kNever || service_mode();
   in.now_ms = p_.clock.now_ms();
   in.next_wake_ms = next_wake_ms();
   return SleepPolicy::plan(in);
@@ -1427,11 +1440,14 @@ void NodeRuntime::handle(const Downlink& d) {
                                  : p_.power.battery_mv();
     const bool power_ok =
         p_.power.source() == PowerSource::kUsb || mv >= p_.board.battery_ota_min_mv;
-    ota_.offer(*offer, power_ok);
+    if (ota_.offer(*offer, power_ok)) note_ota_progress(p_.clock.now_ms());
     emit_ota_status(Priority::kP2Health);
   } else if (const auto* chunk = std::get_if<OtaChunk>(&d)) {
     const OtaState before = ota_.record().state;
-    if (ota_.chunk(*chunk)) ota_progress_ = true;
+    if (ota_.chunk(*chunk)) {
+      ota_progress_ = true;
+      note_ota_progress(p_.clock.now_ms());
+    }
     if (ota_.record().state != before) emit_ota_status(Priority::kP2Health);
     if (ota_.reboot_wanted()) {
       flush_acks();
@@ -1560,6 +1576,24 @@ void NodeRuntime::supervise_wake_lines(TimeMs now) {
   }
 }
 
+void NodeRuntime::on_link_attached() {
+  const TimeMs now = p_.clock.now_ms();
+  if (attach_acted_ms_ != kNever && now - attach_acted_ms_ < kAttachRetryMs) return;
+  attach_acted_ms_ = now;
+  queue_.retry_now(now);
+  if (outage_) {
+    next_probe_ms_ = now;
+    probe_backoff_ms_ = kProbeMinMs;
+  }
+  awake_ = true;
+}
+
+void NodeRuntime::note_ota_progress(TimeMs now) {
+  ota_awake_until_ = now + kOtaAwakeMs;
+  ota_nudge_backoff_ms_ = kOtaNudgeMs;
+  ota_nudge_at_ = now + ota_nudge_backoff_ms_;
+}
+
 int NodeRuntime::send_due(TimeMs now) {
   // Nothing leaves before the epoch is persisted: the hub would drop a reused
   // (epoch, seq) as a duplicate. Events wait in the queue meanwhile.
@@ -1640,8 +1674,14 @@ void NodeRuntime::step() {
   }
   // One progress report per batch of chunks: the hub streams the next ones
   // in its reply (device-initiated exchange, sleepy-node friendly).
-  if (ota_progress_ && ota_.record().state == OtaState::kDownloading) {
+  if (ota_.record().state != OtaState::kDownloading || now >= ota_awake_until_) {
+    ota_nudge_at_ = kNever;
+  } else if (ota_progress_) {
     emit_ota_status(Priority::kP2Health);
+  } else if (now >= ota_nudge_at_) {
+    emit_ota_status(Priority::kP2Health);  // a new sequence number: not a replay
+    ota_nudge_backoff_ms_ = std::min(ota_nudge_backoff_ms_ * 2, kOtaNudgeMaxMs);
+    ota_nudge_at_ = now + ota_nudge_backoff_ms_;
   }
   ota_progress_ = false;
 
@@ -1764,6 +1804,7 @@ TimeMs NodeRuntime::next_wake_ms() const {
     if (t < next) next = t;
   }
   if (acks_dirty_ && acks_dirty_since_ + kAckFlushMs < next) next = acks_dirty_since_ + kAckFlushMs;
+  if (ota_nudge_at_ != kNever) next = std::min({next, ota_nudge_at_, ota_awake_until_});
   if (quarantined_) {
     for (std::uint8_t i = 0; i < kSlots; ++i) {
       if ((quarantined_ & (1u << i)) && quarantine_retry_at_[i] < next) {

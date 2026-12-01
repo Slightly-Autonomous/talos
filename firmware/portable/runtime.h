@@ -65,6 +65,17 @@ class NodeRuntime final : public IEventSink {
   static constexpr std::uint32_t kProbeMinMs = 10'000;
   static constexpr std::uint32_t kProbeMaxMs = 5u * 60u * 1000u;
   static constexpr std::uint32_t kP0ProbeMinMs = 30'000;
+  // on_link_attached() acts at most this often, so a link that flaps can't
+  // turn every attach into a transmission.
+  static constexpr std::uint32_t kAttachRetryMs = 10'000;
+  // Firmware download (ADR 0021). A lost reply leaves the node waiting for
+  // chunks nobody will send: a resend of the same report is a replay to the
+  // hub, which only ACKs it. So after kOtaNudgeMs without progress the node
+  // sends a new report, doubling up to kOtaNudgeMaxMs. After kOtaAwakeMs
+  // without progress it may sleep again; the hub's next offer resumes it.
+  static constexpr std::uint32_t kOtaNudgeMs = 5'000;
+  static constexpr std::uint32_t kOtaNudgeMaxMs = 40'000;
+  static constexpr std::uint32_t kOtaAwakeMs = 120'000;
   // Total send budget (token bucket): bursts of kSendBurst, then one send per
   // kSendRefillMs on average, whatever the hub does. P0 bypasses it.
   static constexpr std::uint32_t kSendBurst = 60;
@@ -100,6 +111,10 @@ class NodeRuntime final : public IEventSink {
 
   void boot();
   void on_interrupt() { awake_ = true; }
+  // The radio just attached to the network. Sends what is waiting now instead
+  // of when a backoff from the outage ends; in an outage, that is one probe
+  // with the most important event, and its reply ends the outage.
+  void on_link_attached();
   void step();
   // Earliest time the runtime needs to run again (now while debouncing).
   TimeMs next_wake_ms() const;
@@ -274,6 +289,12 @@ class NodeRuntime final : public IEventSink {
   bool awake_ = true;
   bool reboot_requested_ = false;
   bool ota_progress_ = false;
+  // While a download makes progress (not whenever one is unfinished, or an
+  // abandoned one would keep the node awake until its cells are empty).
+  TimeMs ota_awake_until_ = 0;
+  TimeMs ota_nudge_at_ = kNever;
+  std::uint32_t ota_nudge_backoff_ms_ = kOtaNudgeMs;
+  void note_ota_progress(TimeMs now);
   bool board_ok_ = true;
   std::uint8_t quarantined_ = 0;
   std::uint8_t aon_on_ = 0;  // AON rails this runtime switched on
@@ -302,7 +323,8 @@ class NodeRuntime final : public IEventSink {
   std::uint32_t probe_backoff_ms_ = kProbeMinMs;
   TimeMs next_probe_ms_ = 0;
   TimeMs last_probe_ms_ = 0;
-  bool p0_waiting_ = false;  // a P0 was queued since the last outage probe
+  TimeMs attach_acted_ms_ = kNever;  // last time on_link_attached() acted
+  bool p0_waiting_ = false;          // a P0 was queued since the last outage probe
   std::uint32_t tokens_ = kSendBurst;
   TimeMs last_refill_ms_ = 0;
   bool downlink_more_ = false;

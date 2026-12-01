@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -314,6 +315,48 @@ TEST(Delivery, NewAlarmDuringAnOutageGetsAProbeWithinThirtySeconds) {
   EXPECT_EQ(motion.size(), 1u);
 }
 
+// ADR 0021: after the hub's Pi was down for hours, an alarm waits for the radio
+// to reattach, not also for what is left of the node's own backoff.
+TEST(Delivery, ReattachingSendsTheWaitingAlarmAtOnce) {
+  Node n(default_board());
+  n.insert(0, ModuleCode::kPirEkmb);
+  n.boot();
+  run_acked(n, 35'000);
+  n.link.connected = false;
+  n.gpio.set(0, true);
+  n.run_for(70 * 60'000);
+  ASSERT_TRUE(n.runtime().link_failing());
+  n.link.connected = true;
+  n.runtime().on_link_attached();
+  n.run_for(50);
+  auto sent = n.drain_and_ack();
+  ASSERT_EQ(sent.size(), 1u);  // one probe: the most important event
+  EXPECT_EQ(sent[0].kind, EventKind::kMotion);
+  EXPECT_EQ(sent[0].priority, Priority::kP0Critical);
+  n.run_for(50);
+  EXPECT_FALSE(n.runtime().link_failing());
+}
+
+TEST(Delivery, AFlappingLinkDoesNotCauseAFloodOfSends) {
+  Node n(default_board());
+  n.insert(0, ModuleCode::kPirEkmb);
+  n.boot();
+  run_acked(n, 35'000);
+  n.link.connected = false;
+  n.gpio.set(0, true);
+  n.run_for(70 * 60'000);
+  n.link.connected = true;  // heard by nobody: never acknowledged
+  std::size_t sent = 0;
+  for (int i = 0; i < 600; ++i) {  // attaches ten times a second for a minute
+    n.runtime().on_link_attached();
+    n.run_for(100);
+    sent += n.link.uplink.size();
+    n.link.uplink.clear();
+  }
+  EXPECT_GE(sent, 1u);
+  EXPECT_LE(sent, 60'000u / NodeRuntime::kAttachRetryMs + 3);
+}
+
 TEST(Delivery, DownlinkFloodIsHandledInBoundedSteps) {
   Node n(default_board());
   n.boot();
@@ -344,6 +387,64 @@ TEST(Ota, SlotEraseFeedsTheWatchdogBlockByBlock) {
   EXPECT_LT(n.watchdog.max_gap_ms, n.watchdog.timeout_ms);
   EXPECT_EQ(n.watchdog.bites, 0u);
   EXPECT_EQ(n.reboots(), 0u);
+}
+
+// ADR 0021: the reply with the next chunks is lost. Resending the same report
+// is a replay to the hub, so the node asks again with new ones. If nobody
+// answers it stops and may sleep: an abandoned download used to keep it awake.
+TEST(Ota, AStalledDownloadAsksAgainThenLetsTheNodeSleep) {
+  Node n(default_board());
+  n.boot();
+  run_acked(n, 5'000);
+  OtaOffer o;
+  o.version = 2;
+  o.size = 4096;
+  o.sha256[0] = 1;
+  n.link.downlink.push_back(o);
+  std::set<std::uint32_t> asked;
+  auto listen = [&](TimeMs ms) {
+    for (const auto& e : run_acked(n, ms)) {
+      if (e.kind == EventKind::kOtaStatus) asked.insert(e.seq);
+    }
+  };
+  listen(1'000);
+  ASSERT_EQ(n.runtime().ota().state, OtaState::kDownloading);
+  ASSERT_EQ(asked.size(), 1u);
+  EXPECT_NE(n.runtime().sleep_plan(false).kind, SleepPlan::Kind::kDeep);
+  listen(NodeRuntime::kOtaNudgeMs);
+  EXPECT_EQ(asked.size(), 2u);  // a new report, not a resend
+  listen(NodeRuntime::kOtaAwakeMs);
+  const auto total = asked.size();
+  EXPECT_GE(total, 4u);
+  EXPECT_LE(total, 8u);  // backs off
+  listen(30 * 60'000);
+  EXPECT_EQ(asked.size(), total);  // gave up until the hub offers it again
+  EXPECT_EQ(n.runtime().ota().state, OtaState::kDownloading);  // and can still resume
+  EXPECT_EQ(n.runtime().queued(), 0u);
+
+  n.link.downlink.push_back(o);
+  listen(1'000);
+  EXPECT_EQ(asked.size(), total + 1);
+}
+
+// A reset in mid-download must not count as progress.
+TEST(Ota, AnUnfinishedDownloadDoesNotKeepARebootedNodeAwake) {
+  Node n(default_board());
+  n.boot();
+  OtaOffer o;
+  o.version = 2;
+  o.size = 4096;
+  o.sha256[0] = 1;
+  n.link.downlink.push_back(o);
+  run_acked(n, 1'000);
+  ASSERT_EQ(n.runtime().ota().state, OtaState::kDownloading);
+  n.boot();
+  ASSERT_EQ(n.runtime().ota().state, OtaState::kDownloading);
+  std::size_t asked = 0;
+  for (const auto& e : run_acked(n, NodeRuntime::kOtaAwakeMs)) {
+    asked += e.kind == EventKind::kOtaStatus;
+  }
+  EXPECT_LE(asked, 1u);  // at most the boot report
 }
 
 TEST(Ota, StalledDownloadIsReplacedEvenBySameVersion) {

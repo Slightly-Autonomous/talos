@@ -182,6 +182,7 @@ jobs:
           idf.py set-target esp32h2
           idf.py build
           ls -l build/*.bin
+          grep -q '^CONFIG_OPENTHREAD_HEADER_CUSTOM=y' sdkconfig  # the 1-minute reattach cap
       - name: Build the production security profile (compile only; unsigned, no key, burns nothing)
         shell: bash
         run: |
@@ -198,7 +199,8 @@ jobs:
                      CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y \
                      CONFIG_PARTITION_TABLE_OFFSET=0xF000 CONFIG_TALOS_BOARD_TL_SN_002=y \
                      CONFIG_NVS_ENCRYPTION=y CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y \
-                     CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y CONFIG_OPENTHREAD_ENABLED=y; do
+                     CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y CONFIG_OPENTHREAD_ENABLED=y \
+                     CONFIG_OPENTHREAD_HEADER_CUSTOM=y; do
             grep -qix "$opt" "$cfg" || { echo "production profile lost $opt"; exit 1; }
           done
           for opt in CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES CONFIG_SECURE_BOOT_ALLOW_JTAG \

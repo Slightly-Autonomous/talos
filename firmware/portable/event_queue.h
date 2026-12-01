@@ -16,6 +16,29 @@
 
 namespace talos::fw {
 
+// An alert: a transition into an active state. Its rules fire only if it is
+// the newest report the hub has had from its source, so nothing that replaces
+// it may arrive first. A state report (b = 1) is not one, even when active:
+// a boot report of an open door does not fire the rules an opening does.
+inline bool is_alert(const DeviceEvent& e) {
+  switch (e.kind) {
+    case EventKind::kMotion:
+      return e.flag;
+    case EventKind::kContact:
+    case EventKind::kTamper:
+      return e.flag && e.b != 1;
+    default:
+      return false;
+  }
+}
+
+// Whether two events report the same hub capability. A tamper cause is one
+// capability of the whole node, whatever the slot (firmware/bridge).
+inline bool same_source(const DeviceEvent& x, const DeviceEvent& y) {
+  if (x.kind != y.kind) return false;
+  return x.kind == EventKind::kTamper ? x.a == y.a : x.slot == y.slot;
+}
+
 template <std::size_t N>
 class EventQueue {
  public:
@@ -50,11 +73,28 @@ class EventQueue {
     return true;
   }
 
-  // Next event due for (re)transmission: highest priority, then oldest.
+  // A clear or a state report waits until every older alert from its source is
+  // acknowledged (ADR 0021): if it overtook one in retry backoff, the hub
+  // would hold the newer state, file the alert as history, and never alarm.
+  // Alerts never wait, so a new one is not held up by an old clear.
+  bool waits(const DeviceEvent& e) const {
+    if (is_alert(e)) return false;
+    for (const auto& s : slots_) {
+      const DeviceEvent& o = s.event;
+      if (s.used && is_alert(o) && same_source(o, e) &&
+          (o.boot_epoch < e.boot_epoch || (o.boot_epoch == e.boot_epoch && o.seq < e.seq))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Next event due for (re)transmission: highest priority, then oldest, of
+  // those that don't have to wait.
   Slot* next_due(TimeMs now) {
     Slot* best = nullptr;
     for (auto& s : slots_) {
-      if (!s.used || s.next_send_ms > now) continue;
+      if (!s.used || s.next_send_ms > now || waits(s.event)) continue;
       if (!best || s.event.priority < best->event.priority ||
           (s.event.priority == best->event.priority && s.order < best->order)) {
         best = &s;
@@ -68,6 +108,15 @@ class EventQueue {
     s.in_flight = true;
     s.next_send_ms = now + s.backoff_ms;
     s.backoff_ms = s.backoff_ms * 2 > kMaxBackoffMs ? kMaxBackoffMs : s.backoff_ms * 2;
+  }
+
+  // The link is back: everything is due now, with its backoff reset.
+  void retry_now(TimeMs now) {
+    for (auto& s : slots_) {
+      if (!s.used) continue;
+      if (s.next_send_ms > now) s.next_send_ms = now;
+      s.backoff_ms = kInitialBackoffMs;
+    }
   }
 
   // An ACK names (boot_epoch, seq): events restored from a previous boot keep
@@ -104,10 +153,12 @@ class EventQueue {
     return n;
   }
 
+  // A waiting event is never due (the alert it waits for has its own time), or
+  // the node would stay awake for something it may not send.
   std::optional<TimeMs> earliest_due() const {
     std::optional<TimeMs> t;
     for (const auto& s : slots_) {
-      if (s.used && (!t || s.next_send_ms < *t)) t = s.next_send_ms;
+      if (s.used && !waits(s.event) && (!t || s.next_send_ms < *t)) t = s.next_send_ms;
     }
     return t;
   }

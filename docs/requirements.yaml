@@ -384,3 +384,15 @@ requirements:
     test: //server:server_test (HealthNamesTheBuildTheConfigAndWhatIsWrong, AnUnusableStoredConfigIsReported, HealthProbe.*, SdNotify.*), //server:coap_test (OnlyARunningReceiveLoopIsHealthy)
     severity: high
     status: verified_sim
+  - id: REQ-063
+    statement: A node never sends a clear or a state report before an older unacknowledged alert from the same source, also across a reboot, and never holds back an alert; when its radio reattaches it sends what is waiting at once (rate limited; one probe with the most important event during an outage); its Thread reattach backoff is capped at 60 s
+    subsystem: firmware
+    test: //firmware/sim:node_test (Delivery.AClearOrAStateReportWaitsForItsAlert, Delivery.AlertsAndOtherSourcesNeverWait), //firmware/sim:node_hub_test (SameSourceOrderSurvivesRetryAndReboot), //firmware/sim:supervision_test (ReattachingSendsTheWaitingAlarmAtOnce, AFlappingLinkDoesNotCauseAFloodOfSends), ESP-IDF CI build (custom OpenThread header; reattach time needs the bench)
+    severity: critical
+    status: verified_sim
+  - id: REQ-064
+    statement: A stalled firmware download asks again with new reports at a bounded, backed-off rate, then lets the node sleep, including after a reboot, and resumes at the hub's next offer
+    subsystem: firmware
+    test: //firmware/sim:supervision_test (AStalledDownloadAsksAgainThenLetsTheNodeSleep, AnUnfinishedDownloadDoesNotKeepARebootedNodeAwake)
+    severity: high
+    status: verified_sim
