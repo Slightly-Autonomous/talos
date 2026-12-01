@@ -104,7 +104,7 @@ Autorouted is not reviewed. A layout engineer still has to review the power sect
    - TPS63900: input/output caps 2.8–3.2 mm from their pins, LX traces 8–10 mm with vias, L1 8 mm away (HD-036). Not to TI's layout guidance.
    - BQ25186: one thermal via; no local input cap (HD-037, HD-041).
    - Power/Rail nets neck to ~0.19 mm in places (HD-038).
-   - Thermal-pad vias are open vias in pads: order filled/capped (HD-039).
+   - Thermal-pad vias are open vias in pads: order filled/capped (HD-039). TL-SN-002 (2 layers) has none since 2026-11-30: its ground vias sit beside the pads.
 5. **The autorouter is not a designer.** There is:
    - no impedance control on USB D+/D−
    - no deliberate return paths

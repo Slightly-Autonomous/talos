@@ -137,7 +137,7 @@ Order is smallest power first. **A** = fully automated from the Mac. Datasheet n
 | P0-07 | CHIP_EN, BOOT_N with button up/down | high / 0 Ω | SW1/SW2 |
 | P0-08 | Visual: every ESD part, D3 band, U-part pin 1, EKMB leads (GND = can continuity) | present and oriented | parts with no electrical signature |
 | P0-09 | Card fingers: each contact to its neighbours | > 1 MΩ (PRESENT_N to GND is shorted by design) | finger bridges |
-| P0-10 | At delivery, loupe/microscope: every via under a thermal pad (TPS63900, BQ25186, TPS2121, ESP32-H2 module GND) and every via-in-pad | filled and capped flat (POFV, FAB-NOTES.txt), no dimple or open hole, no solder wicked through to the back (HD-039). Photograph one board per lot | vendor skipped POFV: solder starved from thermal pads |
+| P0-10 | At delivery, loupe/microscope. TL-SN-002: the 8 ground vias beside U1 and U5. Modular boards: every via under a thermal pad (TPS63900, BQ25186, TPS2121, ESP32-H2 module GND) and every via-in-pad | TL-SN-002: tented, no solder wicked to the back. Modular boards: filled and capped flat (POFV, FAB-NOTES.txt), no dimple or open hole, no solder wicked through (HD-039). Photograph one board per lot | vendor skipped POFV: solder starved from thermal pads |
 
 ### Stage 1: TL-DBG-001 alone (it is the instrument for everything after)
 

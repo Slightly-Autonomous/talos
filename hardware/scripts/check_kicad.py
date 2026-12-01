@@ -117,6 +117,14 @@ def pcb_drc(cli: str, board: str, tmp: str) -> tuple[bool, dict, list[str]]:
             if v["severity"] == "error" and not (partial and v["type"] == "unconnected_items"):
                 errors.append(f"  - **{v['type']}**: {v['description']} "
                               f"({'; '.join(i['description'] for i in v['items'])})")
+    # The Gerbers plot the saved zone fills, not refilled ones, so the saved fills must pass too.
+    saved = os.path.join(tmp, f"{board}-drc-saved.json")
+    run([cli, "pcb", "drc", "--format", "json", "--severity-error", "-o", saved, str(pcb)])
+    seen = len(errors)
+    for v in json.load(open(saved)).get("violations", []):
+        if v["severity"] == "error" and not seen:
+            errors.append(f"  - **saved zone fill** ({v['type']}): {v['description']}: refill the zones and save "
+                          f"({'; '.join(i['description'] for i in v['items'])})")
     allowed = layout_status().get(board, {}).get("warnings_allowed", {})
     for k, n in sorted(counts.items()):
         sev, typ = k.split(":", 1)

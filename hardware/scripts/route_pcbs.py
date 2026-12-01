@@ -369,42 +369,74 @@ def drop_plane_pins(dsn: str, connected: dict[str, set[str]]) -> int:
 
 
 def thermal_pad_vias(board, via_d: float = 0.65, drill: float = 0.3, clear_mm: float = 0.2) -> int:
-    """Thermal vias in every GND exposed pad that has none (a 2-layer board has no plane, so plane_fanout
-    never ran): a grid at the 0.5 mm hole-to-hole pitch, each via clear of other-net copper (HD-041)."""
-    F = pcbnew.FromMM
+    """GND vias beside every GND exposed pad that has none nearby (a 2-layer board has no plane, so
+    plane_fanout never ran). Never in the pad: JLCPCB does not offer filled vias on 2 layers, and an open
+    one drains the solder (HD-039). As many as used to fit in the pad (HD-041), each hole at least
+    `clear_mm` from any SMD pad, clear of other-net copper, and joined to its pad by a short track."""
+    F, mm = pcbnew.FromMM, pcbnew.ToMM
     gnd = board.GetNetcodeFromNetname("/GND")
+    layers = (pcbnew.F_Cu, pcbnew.B_Cu)
     others = [i for i in list(board.GetPads()) + list(board.GetTracks()) if i.GetNetCode() != gnd]
+    smd = [p for p in board.GetPads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
+    no_via = [z for z in list(board.Zones()) + [z for f in board.GetFootprints() for z in f.Zones()]
+              if z.GetIsRuleArea() and z.GetDoNotAllowVias()]
     vias = [t.GetPosition() for t in board.GetTracks() if t.GetClass() == "PCB_VIA"]
+    gnd_vias = [t.GetPosition() for t in board.GetTracks() if t.GetClass() == "PCB_VIA" and t.GetNetCode() == gnd]
+
+    def collides(shape, gap: float, on=layers) -> bool:
+        return any(o.IsOnLayer(L) and o.GetEffectiveShape(L).Collide(shape, F(gap)) for o in others for L in on)
+
     added = 0
-    for pad in board.GetPads():
-        if pad.GetNetCode() != gnd or pad.GetAttribute() != pcbnew.PAD_ATTRIB_SMD or not _is_thermal_pad(pad):
-            continue
-        if any(pad.HitTest(v) for v in vias):
+    for pad in smd:
+        if pad.GetNetCode() != gnd or not _is_thermal_pad(pad):
             continue
         bb = pad.GetBoundingBox()
-        w, h = pcbnew.ToMM(bb.GetWidth()), pcbnew.ToMM(bb.GetHeight())
+        w, h = mm(bb.GetWidth()), mm(bb.GetHeight())
         if min(w, h) < via_d + 0.1:
             continue
         pitch = via_d + clear_mm
         nx, ny = (max(1, int((d - via_d) / pitch + 1e-6) + 1) for d in (w, h))
-        c = pad.GetPosition()
-        for i in range(nx):
-            for j in range(ny):
-                pos = pcbnew.VECTOR2I(c.x + F((i - (nx - 1) / 2) * pitch), c.y + F((j - (ny - 1) / 2) * pitch))
-                shape = pcbnew.SHAPE_CIRCLE(pos, F(via_d / 2))
-                if not pad.HitTest(pos) or any(o.IsOnLayer(L) and o.GetEffectiveShape(L).Collide(shape, F(clear_mm))
-                                                for o in others for L in (pcbnew.F_Cu, pcbnew.B_Cu)):
-                    continue
-                if any((pos - v).EuclideanNorm() < F(drill + 0.52) for v in vias):  # 0.5 mm hole-to-hole
-                    continue
-                v = pcbnew.PCB_VIA(board)
-                v.SetPosition(pos)
-                v.SetWidth(F(via_d))
-                v.SetDrill(F(drill))
-                v.SetNetCode(gnd)
-                board.Add(v)
-                vias.append(pos)
-                added += 1
+        c, layer = pad.GetPosition(), pcbnew.F_Cu if pad.IsOnLayer(pcbnew.F_Cu) else pcbnew.B_Cu
+        reach = drill / 2 + clear_mm
+        near = sum(1 for v in gnd_vias if math.hypot(max(0, abs(mm(v.x - c.x)) - w / 2),
+                                                     max(0, abs(mm(v.y - c.y)) - h / 2)) <= 0.6)
+        spots = [(dx, dy) for k in range(6) for e in (reach + 0.05 * k,)
+                 for t in range(-20, 21)
+                 for dx, dy in ((t / 20 * (w / 2 + e), h / 2 + e), (t / 20 * (w / 2 + e), -h / 2 - e),
+                                (w / 2 + e, t / 20 * (h / 2 + e)), (-w / 2 - e, t / 20 * (h / 2 + e)))]
+        for dx, dy in sorted(spots, key=lambda q: (round(math.hypot(*q), 3), q)):
+            if near >= nx * ny:
+                break
+            pos = pcbnew.VECTOR2I(c.x + F(dx), c.y + F(dy))
+            hole = pcbnew.SHAPE_CIRCLE(pos, F(drill / 2))
+            if any(q.GetEffectiveShape(L).Collide(hole, F(clear_mm - 0.001))
+                   for q in smd for L in layers if q.IsOnLayer(L)):
+                continue
+            if any(z.Outline().Contains(pos, -1, F(via_d / 2)) for z in no_via):
+                continue
+            if any((pos - v).EuclideanNorm() < F(drill + 0.52) for v in vias):  # 0.5 mm hole-to-hole
+                continue
+            if collides(pcbnew.SHAPE_CIRCLE(pos, F(via_d / 2)), 0.16):
+                continue
+            if collides(pcbnew.SHAPE_SEGMENT(c, pos, F(0.3)), 0.16, (layer,)):
+                continue
+            v = pcbnew.PCB_VIA(board)
+            v.SetPosition(pos)
+            v.SetWidth(F(via_d))
+            v.SetDrill(F(drill))
+            v.SetNetCode(gnd)
+            board.Add(v)
+            t = pcbnew.PCB_TRACK(board)
+            t.SetStart(c)
+            t.SetEnd(pos)
+            t.SetWidth(F(0.3))
+            t.SetLayer(layer)
+            t.SetNetCode(gnd)
+            board.Add(t)
+            vias.append(pos)
+            gnd_vias.append(pos)
+            near += 1
+            added += 1
     return added
 
 

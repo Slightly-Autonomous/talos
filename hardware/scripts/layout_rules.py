@@ -4,7 +4,8 @@
 
 DRC checks copper rules; this checks design intent that DRC can't see:
 - HD-036/HD-037: the regulator and charger templates keep their parts next to the right pins.
-- HD-041: thermal pads carry at least two vias.
+- HD-041: thermal pads have enough ground vias. HD-039: on the 2-layer boards no via hole touches an SMD
+  pad, because JLCPCB does not offer filled vias there; the ground vias sit beside the pad.
 - HD-039: the project hole-to-hole rule stays at 0.5 mm.
 - HD-040: card finger copper stops at least 0.6 mm short of the card edge.
 - HD-038: the Power/Rail length left narrower than its netclass stays within the board's budget
@@ -63,6 +64,31 @@ def _dist(a, b) -> float:
     return math.hypot(mm(d.x), mm(d.y))
 
 
+def vias_in_pads(board) -> list[str]:
+    """SMD pads that a via's hole touches: solder would drain into it (HD-039)."""
+    smd = [p for p in board.GetPads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
+    hits = set()
+    for t in board.GetTracks():
+        if t.GetClass() != "PCB_VIA":
+            continue
+        hole = pcbnew.SHAPE_CIRCLE(t.GetPosition(), t.GetDrillValue() // 2)
+        for p in smd:
+            if any(p.IsOnLayer(L) and p.GetEffectiveShape(L).Collide(hole, 0) for L in (pcbnew.F_Cu, pcbnew.B_Cu)):
+                hits.add(f"{p.GetParentFootprint().GetReference()}.{p.GetNumber()}")
+    return sorted(hits)
+
+
+def gnd_vias_beside(board, fp, number: str, reach_mm: float) -> int:
+    """GND vias whose centre is within `reach_mm` of one of the part's pads called `number`."""
+    boxes = [p.GetBoundingBox() for p in fp.Pads() if p.GetNumber() == number]
+
+    def gap(v, b) -> float:
+        return math.hypot(mm(max(b.GetX() - v.x, 0, v.x - b.GetRight())),
+                          mm(max(b.GetY() - v.y, 0, v.y - b.GetBottom())))
+    return sum(1 for t in board.GetTracks() if t.GetClass() == "PCB_VIA" and t.GetNetname() == "/GND"
+               and min(gap(t.GetPosition(), b) for b in boxes) <= reach_mm)
+
+
 def check(name: str, status: dict) -> list[str]:
     pcb = KICAD / name / f"{name}.kicad_pcb"
     board = pcbnew.LoadBoard(str(pcb))
@@ -76,6 +102,11 @@ def check(name: str, status: dict) -> list[str]:
     h2h = pro["board"]["design_settings"]["rules"]["min_hole_to_hole"]
     if h2h < 0.5:
         problems.append(f"min_hole_to_hole is {h2h} mm, must stay >= 0.5 (HD-039)")
+
+    if board.GetCopperLayerCount() == 2:
+        hits = vias_in_pads(board)
+        if hits:
+            problems.append(f"via hole in SMD pad(s) {', '.join(hits)}: no filled vias on 2 layers (HD-039)")
 
     texts = [d for d in board.GetDrawings() if d.GetClass() == "PCB_TEXT"]
     if not any(t.GetText() == "JLCJLCJLCJLC" and t.GetLayer() == pcbnew.B_SilkS for t in texts):
@@ -119,10 +150,10 @@ def check(name: str, status: dict) -> list[str]:
             if d > limit:
                 problems.append(f"{part} {net} pad is {d:.2f} mm from {anchor} pin {'/'.join(pins)} "
                                 f"(template allows {limit}) (HD-036)")
-        ep = max(fps["U5"].Pads(), key=lambda p: p.GetSize().x * p.GetSize().y)
-        n = sum(1 for t in board.GetTracks() if t.GetClass() == "PCB_VIA" and ep.HitTest(t.GetPosition()))
-        if n < 2 and "thermal_vias" not in waived:
-            problems.append(f"U5 thermal pad has {n} via(s), needs >= 2 (HD-041)")
+        for ref, number, need in (("U5", "11", 2), ("U1", "49", 6)):
+            n = gnd_vias_beside(board, fps[ref], number, 0.6)
+            if n < need and "thermal_vias" not in waived:
+                problems.append(f"{ref} has {n} ground via(s) beside its exposed pad, needs >= {need} (HD-041)")
         for ref in SN2_LAMPS:
             gap = mm(fps[ref].GetPosition().x - edge.GetX())
             if gap > 3.0:

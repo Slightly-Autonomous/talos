@@ -35,9 +35,13 @@ def fab_notes(board: str) -> str:
     lines.append("- Board thickness 1.6 mm (cards and slot hosts: 1.57 mm nominal for the Samtec HSEC8 socket).")
     lines.append("- 4 layers, stack F.Cu / In1 GND / In2 3V3 / B.Cu." if board == "TL-SN-001"
                  else "- 2 layers.")
-    lines.append("- Vias 0.65/0.3 mm, 0.5 mm minimum hole-to-hole. Vias in the thermal pads (ESP32 module "
-                 "GND, U4, U5): order epoxy-filled and capped vias (JLCPCB 'via in pad / POFV'), or the "
-                 "thermal-pad solder wicks away (HD-039).")
+    if board in ("TL-SN-002", "TL-DBG-001"):
+        lines.append("- Vias 0.65/0.3 mm, 0.5 mm minimum hole-to-hole. No via hole touches an SMD pad, so standard "
+                     "tented vias are enough: no filled vias (HD-039, checked by layout_rules.py).")
+    else:
+        lines.append("- Vias 0.65/0.3 mm, 0.5 mm minimum hole-to-hole. Vias in the thermal pads (ESP32 module "
+                     "GND, U4, U5): order epoxy-filled and capped vias (JLCPCB 'via in pad / POFV'), or the "
+                     "thermal-pad solder wicks away (HD-039).")
     lines.append("- JLCPCB order number: choose 'specify position'; the bottom silk carries the "
                  "JLCJLCJLCJLC placeholder (M-04).")
     if board in CARDS:
@@ -55,6 +59,10 @@ def fab_notes(board: str) -> str:
         lines.append("- Through-hole parts placed by JLCPCB: BT1 (Keystone 2462 2xAA holder) and U10 (PIR223D-S0). "
                      "Every other part is single-sided SMT; U1 (ESP32-H2-MINI-1-H4S) comes from JLCPCB Global "
                      "Sourcing (HD-023).")
+        lines.append("- JLCPCB Standard assembly: U1 and U8 are Standard Only parts (2026-11-30), so JLCPCB adds 5 mm "
+                     "rails on the two 96 mm edges. No V-cut there: U1 overhangs the top edge by about 0.3 mm, and J1 "
+                     "and BT1 sit about 0.3 and 0.75 mm inside the bottom edge. Routed gap with mouse-bite tabs, clear "
+                     "of U1 and its antenna, J1 and BT1; approve the layout before production.")
     if board == "TL-DBG-001":
         lines.append("- Mounting holes H1-H4: unplated 3.2 mm (M3). TP20/TP21 Keystone 5001 loops are "
                      "hand-fitted after assembly (HD-042).")
