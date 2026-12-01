@@ -415,6 +415,7 @@ bool Store::put(StoreKey key, const std::uint8_t* data, std::size_t n) {
 
 bool Flash::has_image(std::uint8_t slot) const {
   if (slot == kRecoverySlot) return recovery_installed;
+  if (slot <= 1 && image_check) return image_check(slots_[slot]);
   if (slot <= 1 && damaged[slot]) return false;
   if (slot <= 1 && image_size && written_[slot] < *image_size) return false;
   // A real image starts with a header; an erased one is all ones.
@@ -776,8 +777,15 @@ void Node::boot() {
     (void)flash.boot.reset();
     flash.stuck_restarting = i == 9 && flash.boot.running() == flash.dies_at_start;
   }
+  start();
+}
+
+void Node::start() {
+  runtime_.reset();
+  recovery_.reset();
+  reset_wanted_ = false;
   if (flash.running_slot() == IFlash::kRecoverySlot) {
-    recovery_.emplace(clock, store, flash, link, recovery_radio, sleep, &watchdog);
+    recovery_.emplace(clock, store, flash, platform_.link, recovery_radio, sleep, &watchdog);
     watchdog.last_feed_ms = clock.now_ms();
     recovery_->boot();
     sleep.info = WakeInfo{};
@@ -787,6 +795,10 @@ void Node::boot() {
   Ota ota(clock, store, flash, &watchdog);
   if (escape_crash_loop(sleep, ota)) {
     ++reboots_;
+    if (stop_at_reset) {
+      reset_wanted_ = true;
+      return;
+    }
     sleep.info = WakeInfo{ResetCause::kSoftware, 0};
     boot();
     return;
@@ -814,7 +826,7 @@ void Node::wake_from_deep_sleep(std::uint32_t lines) {
 
 void Node::run_for(TimeMs ms) {
   const TimeMs end = clock.now_ms() + ms;
-  while (clock.now_ms() < end) {
+  while (clock.now_ms() < end && !reset_wanted_) {
     if (recovery_) {
       // Nothing happens with the radio off, so skip to the next thing to do
       // (tests run weeks of it).
@@ -829,6 +841,10 @@ void Node::run_for(TimeMs ms) {
       if (clock.now_ms() >= recovery_->next_wake_ms() || recovery_radio.on) recovery_->step();
       if (recovery_->reboot_requested()) {
         ++reboots_;
+        if (stop_at_reset) {
+          reset_wanted_ = true;
+          return;
+        }
         sleep.info = WakeInfo{ResetCause::kSoftware, 0};
         boot();
       }
@@ -861,6 +877,10 @@ void Node::run_for(TimeMs ms) {
     }
     if (runtime_->reboot_requested()) {
       ++reboots_;
+      if (stop_at_reset) {
+        reset_wanted_ = true;
+        return;
+      }
       sleep.info = WakeInfo{ResetCause::kSoftware, 0};
       boot();
     } else if (esp_polling && clock.now_ms() - watchdog.last_feed_ms > watchdog.timeout_ms) {

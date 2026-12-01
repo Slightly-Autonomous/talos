@@ -202,6 +202,11 @@ jobs:
           python3 ../tools/app_version.py build_ota/talos_node.bin 2
           python3 ../tools/check_flash.py layout partitions.csv sdkconfig build_ota/sdkconfig
           python3 ../tools/check_flash.py size app build/talos_node.bin build_ota/talos_node.bin
+          echo "Bench only: anti-rollback with emulated eFuses (never shipped; the checks above refuse it)"
+          idf.py -B build_efuse -D SDKCONFIG=build_efuse/sdkconfig \
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.efuse_test" set-target esp32h2 build
+          python3 ../tools/check_flash.py efuse-test-layout partitions_efuse_test.csv build_efuse/sdkconfig
+          python3 ../tools/check_flash.py size app build_efuse/talos_node.bin
       - name: Build the recovery program (ADR 0021 stage 1d)
         shell: bash
         run: |

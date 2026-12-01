@@ -43,6 +43,7 @@ class BootModel {
 
   // --- the running app (esp_ota_ops) ---
   std::optional<std::uint8_t> running() const { return running_; }
+  void resume(std::optional<std::uint8_t> running) { running_ = running; }  // from a state file
   // esp_ota_get_state_partition(running) == ESP_OTA_IMG_PENDING_VERIFY. False
   // when no record names the running slot.
   bool on_trial() const;

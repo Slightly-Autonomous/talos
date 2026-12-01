@@ -1,0 +1,12 @@
+# BENCH BOARDS ONLY (sdkconfig.efuse_test): partitions.csv, with 8 KiB of ota_proof given to the
+# emulated eFuses. The slots are the same. check_flash.py fails if anything else differs.
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x10000,  0x10000
+otadata,    data, ota,     0x20000,  0x2000
+phy_init,   data, phy,     0x22000,  0x1000
+talos_id,   data, nvs,     0x23000,  0x4000
+ota_proof,  data, 0x40,    0x27000,  0x6000,   encrypted
+emul_efuse, data, efuse,   0x2d000,  0x2000
+ota_0,      app,  ota_0,   0x30000,  0x180000
+ota_1,      app,  ota_1,   0x1b0000, 0x180000
+ota_2,      app,  ota_2,   0x330000, 0xD0000

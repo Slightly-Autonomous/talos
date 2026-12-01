@@ -765,15 +765,19 @@ Result<std::vector<fw::Downlink>> HubService::device_exchange(
   Campaign& c = camp->second;
   if (c.state == "done" || c.state == "failed" || c.state == "rolled_back") return out;
   const auto ota = t->ota_state.value_or(0);
+  // A node keeps reporting how its LAST update failed, across restarts, until it
+  // starts another. So a failure counts against this one only once it has
+  // started downloading. Before that it's an old failure, and counting it would
+  // block every fix after one bad update. (Nothing can fail unseen: the hub
+  // sends data only to a node that reports it is downloading.)
+  const bool started = c.state == "downloading" || c.state == "pending_verify";
+  const bool rolled_back = ota == 5 || (ota == 8 && t->recovery_last_update == 1);
+  const bool bad_image = ota == 4 || (ota == 8 && t->recovery_last_update == 2);
   if (ota == 0 && t->running_version >= c.version) {
     c.state = "done";
-  } else if (ota == 5 && c.state != "scheduled") {
+  } else if (started && rolled_back) {
     c.state = "rolled_back";
-  } else if (ota == 8 && t->recovery_last_update != 0 &&
-             (c.state == "downloading" || c.state == "pending_verify")) {
-    // Back in recovery: this image didn't work. A new campaign may try another.
-    c.state = t->recovery_last_update == 1 ? "rolled_back" : "failed";
-  } else if (ota == 4) {
+  } else if (started && bad_image) {
     c.state = "failed";
   } else if (ota == 3 || ota == 6) {
     c.state = "pending_verify";

@@ -507,6 +507,75 @@ TEST(CoapIngress, TheProofNeedsNoCampaign) {
   }
 }
 
+// A node reports its last failure until its next update starts. One bad update
+// must not stop the fix from ever being offered.
+TEST(CoapIngress, AnOldFailureNeverBlocksTheNextUpdate) {
+  for (const auto failure : {fw::OtaState::kFailed, fw::OtaState::kRolledBack}) {
+    SCOPED_TRACE(static_cast<int>(failure));
+    auto kp = generate_keypair();
+    ASSERT_TRUE(kp.ok());
+    sv::HubConfig extra;
+    auto* key = extra.add_firmware_signing_keys();
+    key->set_key_id("owner-2026");
+    key->set_public_key_hex(kp.value().public_key_hex);
+    Fixture f(extra);
+    const DeviceId node("node-12");
+    std::uint32_t seq = 0;
+    const auto exchange = [&](fw::EventKind kind, std::int32_t a, std::uint32_t b) {
+      fw::DeviceEvent e;
+      e.boot_epoch = 1;
+      e.seq = ++seq;
+      e.kind = kind;
+      e.a = a;
+      e.b = b;
+      f.clock.advance(6'000);
+      const auto reply = f.hub->device_exchange(node, {e}, 600, true);
+      EXPECT_TRUE(reply.ok());
+      std::uint32_t offered = 0;
+      for (const auto& d : reply.value()) {
+        if (const auto* o = std::get_if<fw::OtaOffer>(&d)) offered = o->version;
+      }
+      return offered;
+    };
+    const auto report = [&](fw::OtaState s, std::uint32_t b) {
+      return exchange(fw::EventKind::kOtaStatus, static_cast<std::int32_t>(s), b);
+    };
+    const auto start = [&](const char* version) {
+      talos::v1::FirmwareRelease m;
+      m.set_board_id("sensor_node_v2");
+      m.set_board_revision("rev-a");
+      m.set_version(version);
+      const std::string image(1000, version[0]);
+      ASSERT_TRUE(sign_release(m, image, kp.value().seed_hex, "owner-2026"));
+      ASSERT_TRUE(f.hub->import_firmware(PrincipalId("owner"), m, image));
+      api::CampaignRequest c;
+      c.set_device_id("node-12");
+      c.set_version(static_cast<std::uint32_t>(std::atoi(version)));
+      ASSERT_TRUE(f.hub->start_campaign(PrincipalId("owner"), c).ok());
+    };
+    const auto state = [&] { return f.hub->campaign(node).value().state(); };
+
+    start("2");
+    EXPECT_EQ(report(fw::OtaState::kIdle, 1), 2u);
+    (void)report(fw::OtaState::kDownloading, 0);
+    EXPECT_EQ(report(failure, 1), 0u);
+    const std::string failed = state();
+    EXPECT_TRUE(failed == "failed" || failed == "rolled_back") << failed;
+    EXPECT_EQ(report(failure, 1), 0u);  // not offered again by itself
+
+    start("3");
+    EXPECT_EQ(report(failure, 1), 3u);  // the node restarted, and still says so
+    // Something else arrives before the node takes the offer, or the offer is lost.
+    EXPECT_EQ(exchange(fw::EventKind::kHeartbeat, 3'000, 0), 3u);
+    EXPECT_EQ(state(), "offered");
+    (void)report(fw::OtaState::kDownloading, 0);
+    EXPECT_EQ(state(), "downloading");
+    (void)report(fw::OtaState::kPendingVerify, 3);
+    (void)report(fw::OtaState::kIdle, 3);
+    EXPECT_EQ(state(), "done");
+  }
+}
+
 // A node in recovery watches nothing. It must never look healthy, or like an
 // ordinary update, and a fix that failed there isn't offered for ever.
 TEST(CoapIngress, RecoveryIsAFaultAndAFailedFixIsNotOfferedAgain) {

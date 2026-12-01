@@ -1,0 +1,11 @@
+# BENCH BOARDS ONLY, NEVER SHIP: anti-rollback with EMULATED eFuses (ADR 0021 stage 1d).
+# Tests three app slots with anti-rollback without burning anything: the bootloader keeps the
+# secure version in flash instead (partitions_efuse_test.csv). It therefore protects nothing.
+# CI builds it, and fails if any other build has emulation on. Layered on sdkconfig.defaults, and on
+# sdkconfig.recovery for the recovery program.
+CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y
+CONFIG_BOOTLOADER_APP_SECURE_VERSION=1
+CONFIG_BOOTLOADER_APP_SEC_VER_SIZE_EFUSE_FIELD=16
+CONFIG_BOOTLOADER_EFUSE_SECURE_VERSION_EMULATE=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_efuse_test.csv"
+CONFIG_TALOS_OTA_ENABLED=y

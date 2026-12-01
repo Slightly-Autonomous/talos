@@ -210,11 +210,12 @@ TEST(OtaBoot, AnUpdateSwitchesSlotsEachTime) {
 // GCC 14 crashes on it (ADR 0021).
 constexpr std::uint32_t kSlices = 8;
 
-void power_cuts_everywhere(bool hub_hears, std::uint32_t slice) {
+void power_cuts_everywhere(bool hub_hears, std::uint32_t slice, bool anti_rollback) {
   std::uint32_t total = 0;
   bool restart_was_cut = false;
   const auto run = [&](std::optional<std::uint32_t> cut, std::uint32_t restart_cut) {
     UpdateNode n(default_board());
+    n.flash.boot.anti_rollback = anti_rollback;
     n.boot();
     update(n, 2);
     ASSERT_EQ(n.runtime().running_version(), 2u);
@@ -240,6 +241,7 @@ void power_cuts_everywhere(bool hub_hears, std::uint32_t slice) {
     update(n, 4, true, 200);
     expect_sound(n);
     EXPECT_EQ(n.runtime().ota().active_version, 4u) << "the next update failed";
+    EXPECT_EQ(n.flash.boot.efuse, anti_rollback ? 1u : 0u);
   };
   run(std::nullopt, 0);
   ASSERT_GT(total, 15u);
@@ -256,10 +258,20 @@ void power_cuts_everywhere(bool hub_hears, std::uint32_t slice) {
 }
 
 // All of one kind together: shards take tests in turn, so each gets one slow slice.
-#define TALOS_GOOD_UPDATE(n) \
-  TEST(OtaBoot, APowerCutAtAnyStepOfAGoodUpdateIsRecovered##n) { power_cuts_everywhere(true, n); }
-#define TALOS_FAILED_TRIAL(n) \
-  TEST(OtaBoot, APowerCutAtAnyStepOfAFailedTrialIsRecovered##n) { power_cuts_everywhere(false, n); }
+#define TALOS_GOOD_UPDATE(n)                                                     \
+  TEST(OtaBoot, APowerCutAtAnyStepOfAGoodUpdateIsRecovered##n) {                 \
+    power_cuts_everywhere(true, n, false);                                       \
+  }                                                                              \
+  TEST(OtaBoot, APowerCutAtAnyStepOfAGoodUpdateIsRecoveredWithAntiRollback##n) { \
+    power_cuts_everywhere(true, n, true);                                        \
+  }
+#define TALOS_FAILED_TRIAL(n)                                                     \
+  TEST(OtaBoot, APowerCutAtAnyStepOfAFailedTrialIsRecovered##n) {                 \
+    power_cuts_everywhere(false, n, false);                                       \
+  }                                                                               \
+  TEST(OtaBoot, APowerCutAtAnyStepOfAFailedTrialIsRecoveredWithAntiRollback##n) { \
+    power_cuts_everywhere(false, n, true);                                        \
+  }
 TALOS_GOOD_UPDATE(0)
 TALOS_GOOD_UPDATE(1)
 TALOS_GOOD_UPDATE(2)
@@ -950,11 +962,12 @@ TEST(RecoveryProgram, AFailedFixComesBackToRecovery) {
   }
 }
 
-void recovery_power_cuts(WayIn way, bool fix_works, std::uint32_t slice) {
+void recovery_power_cuts(WayIn way, bool fix_works, std::uint32_t slice, bool anti_rollback) {
   std::uint32_t total = 0;
   bool restart_was_cut = false;
   const auto run = [&](std::optional<std::uint32_t> cut, std::uint32_t restart_cut) {
     UpdateNode n(default_board());
+    n.flash.boot.anti_rollback = anti_rollback;
     enter_recovery(n, way);
     if (!fix_works) n.flash.dies_at_start = n.recovery().ota().active_slot ^ 1;
     const auto before = n.power_switch.changes();
@@ -983,6 +996,7 @@ void recovery_power_cuts(WayIn way, bool fix_works, std::uint32_t slice) {
     ASSERT_FALSE(n.in_recovery()) << "the next fix failed";
     EXPECT_EQ(n.runtime().ota().active_version, 6u) << "the next fix failed";
     expect_sound(n);
+    EXPECT_EQ(n.flash.boot.efuse, anti_rollback ? 1u : 0u);
   };
   run(std::nullopt, 0);
   ASSERT_GT(total, 10u);
@@ -999,21 +1013,33 @@ void recovery_power_cuts(WayIn way, bool fix_works, std::uint32_t slice) {
 }
 
 // Every cut, in slices, as above.
-#define TALOS_INSTALL_NOTHING(n)                                         \
-  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterNothingLoaded##n) { \
-    recovery_power_cuts(WayIn::kNothingLoads, true, n);                  \
+#define TALOS_INSTALL_NOTHING(n)                                                         \
+  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterNothingLoaded##n) {                 \
+    recovery_power_cuts(WayIn::kNothingLoads, true, n, false);                           \
+  }                                                                                      \
+  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterNothingLoadedWithAntiRollback##n) { \
+    recovery_power_cuts(WayIn::kNothingLoads, true, n, true);                            \
   }
-#define TALOS_INSTALL_CRASHES(n)                                      \
-  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterACrashLoop##n) { \
-    recovery_power_cuts(WayIn::kCrashLoop, true, n);                  \
+#define TALOS_INSTALL_CRASHES(n)                                                      \
+  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterACrashLoop##n) {                 \
+    recovery_power_cuts(WayIn::kCrashLoop, true, n, false);                           \
+  }                                                                                   \
+  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterACrashLoopWithAntiRollback##n) { \
+    recovery_power_cuts(WayIn::kCrashLoop, true, n, true);                            \
   }
-#define TALOS_FAIL_NOTHING(n)                                           \
-  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterNothingLoaded##n) { \
-    recovery_power_cuts(WayIn::kNothingLoads, false, n);                \
+#define TALOS_FAIL_NOTHING(n)                                                           \
+  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterNothingLoaded##n) {                 \
+    recovery_power_cuts(WayIn::kNothingLoads, false, n, false);                         \
+  }                                                                                     \
+  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterNothingLoadedWithAntiRollback##n) { \
+    recovery_power_cuts(WayIn::kNothingLoads, false, n, true);                          \
   }
-#define TALOS_FAIL_CRASHES(n)                                        \
-  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterACrashLoop##n) { \
-    recovery_power_cuts(WayIn::kCrashLoop, false, n);                \
+#define TALOS_FAIL_CRASHES(n)                                                        \
+  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterACrashLoop##n) {                 \
+    recovery_power_cuts(WayIn::kCrashLoop, false, n, false);                         \
+  }                                                                                  \
+  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterACrashLoopWithAntiRollback##n) { \
+    recovery_power_cuts(WayIn::kCrashLoop, false, n, true);                          \
   }
 TALOS_INSTALL_NOTHING(0)
 TALOS_INSTALL_NOTHING(1)
@@ -1217,6 +1243,115 @@ TEST(RecoveryProgram, ItsReportsAreNeverMistakenForOldOnes) {
   install(n, 5);
   ASSERT_FALSE(n.in_recovery());
   EXPECT_GT(n.runtime().boot_epoch(), last);
+}
+
+// --- raising the secure version ---------------------------------------------------------
+
+// v2 (secure version 1) runs from slot 1, and v3, with secure version 2, is next.
+void about_to_raise(Node& n, std::uint32_t recovery_version) {
+  n.flash.recovery_installed = true;
+  n.flash.boot.anti_rollback = true;
+  n.flash.boot.secure_version = {1, 1, recovery_version};
+  n.boot();
+  update(n, 2);
+  ASSERT_EQ(n.flash.running_slot(), 1);
+  ASSERT_EQ(n.flash.boot.efuse, 1u);
+  n.flash.boot.secure_version[0] = 2;
+}
+
+// Nothing is burned until the new version has proved itself.
+TEST(AntiRollback, AFailedTrialBurnsNothing) {
+  UpdateNode n(default_board());
+  about_to_raise(n, 1);
+  update(n, 3, /*hub_hears=*/false, 20);
+  ASSERT_TRUE(n.runtime().on_trial());
+  n.crash();
+  EXPECT_EQ(n.flash.boot.efuse, 1u);
+  EXPECT_EQ(n.runtime().running_version(), 2u);
+  n.flash.boot.secure_version[0] = 1;
+  update(n, 4);
+  EXPECT_EQ(n.runtime().ota().active_version, 4u);
+}
+
+// The wrong order: the recovery image was not replaced first. It and the
+// previous version are locked out for good. The node must still run, and take
+// updates, but it has no last resort left. This is why the order matters.
+TEST(AntiRollback, RaisedBeforeRecoveryIsReplacedItHasNoRefugeLeft) {
+  UpdateNode n(default_board());
+  about_to_raise(n, 1);
+  update(n, 3);
+  ASSERT_EQ(n.runtime().ota().active_version, 3u);
+  EXPECT_EQ(n.flash.boot.efuse, 2u);
+  for (int i = 0; i < 4 * kCrashesToLoop; ++i) {
+    n.crash();
+    ASSERT_TRUE(n.flash.boot.running().has_value()) << i;
+    ASSERT_FALSE(n.in_recovery()) << i;
+    ASSERT_EQ(n.flash.running_slot(), 0) << i;  // never the locked-out v2
+  }
+  n.flash.boot.secure_version[1] = 2;
+  update(n, 4);
+  EXPECT_EQ(n.runtime().ota().active_version, 4u);
+}
+
+// The right order: recovery has the new secure version first. That's safe only
+// because nothing ever marked it valid before the apps moved too.
+TEST(AntiRollback, RaisedAfterRecoveryIsReplacedRecoveryStillWorks) {
+  UpdateNode n(default_board());
+  about_to_raise(n, 2);
+  update(n, 3);
+  ASSERT_EQ(n.flash.boot.efuse, 2u);
+  for (int i = 0; i < 4 * kCrashesToLoop && !n.in_recovery(); ++i) n.crash();
+  ASSERT_TRUE(n.in_recovery());
+  n.flash.boot.secure_version[1] = 2;
+  install(n, 5);
+  ASSERT_FALSE(n.in_recovery());
+  EXPECT_EQ(n.runtime().ota().active_version, 5u);
+}
+
+// ...but between those two steps it is dangerous. If recovery starts then, and
+// protects itself, it burns its own version: the apps, still on the old one,
+// can never start again. Only a new image with the new version can.
+TEST(AntiRollback, RecoveryUsedBetweenTheTwoStepsNeedsAnImageWithTheNewVersion) {
+  UpdateNode n(default_board());
+  about_to_raise(n, 2);
+  n.flash.boot.secure_version[0] = 1;  // both apps still have the old version
+  n.flash.damaged = {true, true};
+  n.boot();
+  ASSERT_TRUE(n.in_recovery());
+  EXPECT_EQ(n.flash.boot.efuse, 1u);                   // just running it burns nothing
+  (void)serve_recovery(n, 3, 2 * Recovery::kRetryMs);  // an image with the old version
+  ASSERT_TRUE(n.in_recovery());
+  EXPECT_EQ(n.flash.boot.efuse, 2u);
+  EXPECT_EQ(n.recovery().ota().state, OtaState::kFailed);  // refused, and reported
+  const std::uint8_t target = n.recovery().ota().target_slot;
+  n.flash.boot.secure_version[target] = 2;
+  install(n, 4);
+  ASSERT_FALSE(n.in_recovery());
+  EXPECT_EQ(n.runtime().ota().active_version, 4u);
+}
+
+// An update built with an older secure version can't replace anything.
+TEST(AntiRollback, AnUpdateWithAnOlderSecureVersionIsRefused) {
+  UpdateNode n(default_board());
+  about_to_raise(n, 2);
+  update(n, 3);
+  ASSERT_EQ(n.flash.boot.efuse, 2u);
+  n.flash.boot.secure_version[1] = 1;
+  const auto reboots = n.reboots();
+  bool refused = false;
+  for (int i = 0; i < 30; ++i) {  // the hub here offers it again each time
+    update(n, 4, true, 1);
+    refused |= n.runtime().ota().state == OtaState::kFailed;
+    ASSERT_EQ(n.flash.running_slot(), 0);
+  }
+  EXPECT_TRUE(refused);
+  EXPECT_EQ(n.reboots(), reboots);  // it never started
+  EXPECT_EQ(n.runtime().running_version(), 3u);
+  n.boot();
+  EXPECT_EQ(n.runtime().running_version(), 3u);
+  n.flash.boot.secure_version[1] = 2;
+  update(n, 5);
+  EXPECT_EQ(n.runtime().ota().active_version, 5u);
 }
 
 }  // namespace

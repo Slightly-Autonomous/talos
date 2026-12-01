@@ -33,6 +33,7 @@ firmware/esp_idf/build/
 firmware/esp_idf/build_tl_sn_001/
 firmware/esp_idf/build_production/
 firmware/esp_idf/build_ota/
+firmware/esp_idf/build_efuse/
 firmware/esp_idf_recovery/build/
 firmware/esp_idf_recovery/build_production/
 firmware/esp_idf_recovery/build_ota/

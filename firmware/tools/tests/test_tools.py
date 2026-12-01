@@ -36,6 +36,20 @@ class Layout(unittest.TestCase):
         self.assertEqual(len(cf.sdkconfig_problems(good.replace("0xf000", "0x8000"))), 1)
         self.assertEqual(len(cf.sdkconfig_problems("# CONFIG_X is not set")), 3)
 
+    def test_only_the_bench_table_and_build_may_emulate_efuses(self):
+        test_csv = (TOOLS.parent / "esp_idf" / "partitions_efuse_test.csv").read_text()
+        rows = cf.read_layout(test_csv)
+        self.assertEqual(cf.layout_problems(rows, cf.EFUSE_TEST_LAYOUT), [])
+        self.assertTrue(cf.layout_problems(rows))  # never as the real one
+        changed = cf.read_layout(test_csv.replace("0x330000, 0xD0000", "0x330000, 0xC0000"))
+        self.assertTrue(cf.layout_problems(changed, cf.EFUSE_TEST_LAYOUT))
+        base = ('CONFIG_PARTITION_TABLE_OFFSET=0xF000\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\n'
+                "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
+        for option in cf.EMULATION:
+            self.assertEqual(len(cf.sdkconfig_problems(base + option)), 1)
+        self.assertEqual(cf.sdkconfig_problems(base + "\n".join(cf.EMULATION), True), [])
+        self.assertEqual(len(cf.sdkconfig_problems(base, True)), 2)
+
     def test_every_slot_keeps_room_after_the_signature(self):
         for kind, slot in cf.SLOT.items():
             limit = int(slot * (1 - cf.MIN_FREE)) - cf.SIGNATURE

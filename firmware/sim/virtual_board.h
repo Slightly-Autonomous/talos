@@ -427,6 +427,8 @@ class PowerSwitch {
 
 class Store final : public IStore {
  public:
+  const std::map<StoreKey, std::vector<std::uint8_t>>& contents() const { return kv_; }
+  void load(StoreKey key, std::vector<std::uint8_t> value) { kv_[key] = std::move(value); }
   std::optional<std::size_t> get(StoreKey key, std::uint8_t* buf, std::size_t cap) override;
   bool put(StoreKey key, const std::uint8_t* data, std::size_t n) override;
   int fail_puts = 0;
@@ -459,6 +461,11 @@ class Flash final : public IFlash {
   // The real bootloader checks a hash over the whole image, so one that is only
   // partly written doesn't start. Set this to the size of a test's images.
   std::optional<std::uint32_t> image_size;
+  // Replaces all of that with a real check of the slot's contents (sim_image.h).
+  std::function<bool(const std::vector<std::uint8_t>&)> image_check;
+  std::function<std::uint32_t(const std::vector<std::uint8_t>&)> read_version;
+  // Slots 0 and 1, then the proof space: what a state file keeps.
+  std::vector<std::uint8_t>& raw(std::size_t i) { return i < 2 ? slots_[i] : proof_; }
   // What the images say they are (unset: can't be read).
   std::array<std::optional<std::uint32_t>, 2> versions;
   // This slot's image crashes (and so resets) before any of our code runs.
@@ -482,6 +489,7 @@ class Flash final : public IFlash {
     return running_slot() == kRecoverySlot && boot.anchor_running();
   }
   std::optional<std::uint32_t> image_version(std::uint8_t slot) const override {
+    if (slot < 2 && read_version && has_image(slot)) return read_version(slots_[slot]);
     return slot < versions.size() ? versions[slot] : std::nullopt;
   }
   bool mark_running_valid() override {
@@ -577,6 +585,12 @@ class Node {
   // MCU reset: fresh runtime and BoardIo (RAM), same store and flash; the
   // expanders are not reset (they sit on V3V3_CORE) and keep their registers.
   void boot();
+  // boot() without the bootloader: it has already chosen the slot.
+  void start();
+  // Stop at a reset instead of restarting: another program may be next
+  // (firmware/sim/update_node.cc).
+  bool stop_at_reset = false;
+  bool reset_wanted() const { return reset_wanted_; }
   // ESP32-H2 deep-sleep wake: also a reset into boot(), but LP RAM, the
   // expanders and every powered card kept running. `lines`: the wake lines
   // that fired (bit n = GPIO n); 0 = a timer wake.
@@ -647,6 +661,7 @@ class Node {
   std::optional<Sn002Board> sn002_;
   std::optional<BoardIo> board_io_;
   Platform platform_;
+  bool reset_wanted_ = false;
   std::optional<Recovery> recovery_;
   std::optional<NodeRuntime> runtime_;
   std::uint32_t reboots_ = 0;

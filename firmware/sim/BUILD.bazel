@@ -49,7 +49,7 @@ cc_test(
     srcs = ["ota_boot_test.cc"],
     copts = TALOS_COPTS,
     # The power-cut slices are most of the work, and each shard has its own time limit.
-    shard_count = 8,
+    shard_count = 16,
     deps = [
         ":sim",
         "//common/sha256",
@@ -114,6 +114,18 @@ cc_binary(
     copts = TALOS_COPTS,
     visibility = ["//visibility:public"],
     deps = [":sim"],
+)
+
+# One board's firmware as a program of its own, for firmware/tests/update_chain.py.
+cc_binary(
+    name = "update_node",
+    srcs = ["update_node.cc"],
+    copts = TALOS_COPTS,
+    deps = [
+        ":sim",
+        ":udp_datagram",
+        "//common/sha256",
+    ],
 )
 
 # Driven by tools/thread_sim over a simulated Thread radio (ADR 0021).
