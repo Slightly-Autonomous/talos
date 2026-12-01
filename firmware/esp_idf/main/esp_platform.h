@@ -139,6 +139,7 @@ class Flash final : public IFlash {
   std::uint8_t running_slot() const override;
   bool running_on_trial() const override;
   bool select_slot(std::uint8_t slot) override;
+  bool anchor_recovery() override;
   bool mark_running_valid() override;
   std::optional<std::uint32_t> image_version(std::uint8_t slot) const override;
 

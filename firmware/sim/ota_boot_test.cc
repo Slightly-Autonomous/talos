@@ -9,6 +9,7 @@
 #include "firmware/portable/crash_guard.h"
 #include "firmware/portable/ota.h"
 #include "firmware/portable/ota_proof.h"
+#include "firmware/portable/recovery.h"
 #include "firmware/sim/boot_model.h"
 #include "firmware/sim/virtual_board.h"
 
@@ -120,9 +121,17 @@ TEST(BootModel, ARecoveryImageWithAHighSecureVersionCouldLockOutEveryApp) {
 
 constexpr std::uint8_t kFactoryByte = 0xE9;  // the simulator's factory image (version 1)
 
+constexpr std::uint32_t kImageSize = 1000;
+
+// A node that only starts whole images, as the real bootloader does.
+class UpdateNode : public Node {
+ public:
+  explicit UpdateNode(const BoardSupport& b) : Node(b) { flash.image_size = kImageSize; }
+};
+
 // The first byte says which version the image is.
 std::vector<std::uint8_t> image(std::uint32_t version) {
-  std::vector<std::uint8_t> v(1000);
+  std::vector<std::uint8_t> v(kImageSize);
   for (std::size_t i = 0; i < v.size(); ++i) v[i] = static_cast<std::uint8_t>(i * 7 + version);
   v[0] = static_cast<std::uint8_t>(version);
   return v;
@@ -178,7 +187,7 @@ void expect_sound(Node& n) {
 }
 
 TEST(OtaBoot, AnUpdateSwitchesSlotsEachTime) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   for (std::uint32_t v = 2; v <= 5; ++v) {
     update(n, v);
@@ -205,7 +214,7 @@ void power_cuts_everywhere(bool hub_hears, std::uint32_t slice) {
   std::uint32_t total = 0;
   bool restart_was_cut = false;
   const auto run = [&](std::optional<std::uint32_t> cut, std::uint32_t restart_cut) {
-    Node n(default_board());
+    UpdateNode n(default_board());
     n.boot();
     update(n, 2);
     ASSERT_EQ(n.runtime().running_version(), 2u);
@@ -275,7 +284,7 @@ static_assert(kSlices == 8, "one test of each kind per slice, or cuts are skippe
 // Believing its record, it would report a rollback that never happened, and its
 // next update would erase the image it was running.
 TEST(OtaBoot, ApprovedButNotRecordedIsNotARollback) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   update(n, 2);
   update(n, 3, /*hub_hears=*/false, 20);
@@ -293,7 +302,7 @@ TEST(OtaBoot, ApprovedButNotRecordedIsNotARollback) {
 // to the old image it looks as if the trial hadn't started. It's tried again,
 // but not for ever.
 TEST(OtaBoot, AnImageThatDiesBeforeItsFirstLineIsGivenUpOn) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   update(n, 2);
   n.flash.dies_at_start = 0;  // v3 goes to slot 0
@@ -321,7 +330,7 @@ TEST(OtaBoot, AnImageThatDiesBeforeItsFirstLineIsGivenUpOn) {
 }
 
 TEST(OtaBoot, TheRunningSlotWinsOverTheRecord) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   update(n, 2);
   ASSERT_EQ(n.flash.running_slot(), 1);
@@ -344,7 +353,7 @@ TEST(OtaBoot, TheRunningSlotWinsOverTheRecord) {
 }
 
 TEST(OtaBoot, AnImageBuiltAsAnotherVersionNeverStarts) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   n.flash.versions[1] = 7;  // built as 7, offered as 2
   update(n, 2, true, 12);
@@ -354,7 +363,7 @@ TEST(OtaBoot, AnImageBuiltAsAnotherVersionNeverStarts) {
 }
 
 TEST(OtaBoot, ATrialStaysAwakeAndGoesBackAtItsDeadline) {
-  Node n(tl_sn_002_board());
+  UpdateNode n(tl_sn_002_board());
   n.power.source_ = PowerSource::kBatteryOnly;
   n.boot();
   update(n, 2, /*hub_hears=*/false, 20);
@@ -392,7 +401,7 @@ TEST(OtaBoot, AnUnapprovedImageNeverDeepSleeps) {
     return false;
   };
   const TimeMs warm = PirDriver::kPir223d.warm_min_ms + PirDriver::kPir223d.quiet_ms + 1'000;
-  Node n(tl_sn_002_board());
+  UpdateNode n(tl_sn_002_board());
   n.sn002().usb = false;
   n.adc.mv = 3'000;
   n.hall(0).set_field(30'000, 0, 0);  // door closed
@@ -415,7 +424,7 @@ TEST(OtaBoot, AnUnapprovedImageNeverDeepSleeps) {
   // awake for all of the settling time anyway.
   BoardSupport board = default_board();
   board.power_profile = PowerProfile::kDeepSleep;
-  Node m(board);
+  UpdateNode m(board);
   m.power.source_ = PowerSource::kBatteryOnly;
   m.boot();
   update(m, 2);
@@ -445,7 +454,7 @@ TEST(OtaBoot, AVersionThatCannotInstallAnotherNeverBecomesPermanent) {
                              [](Node& n) { n.flash.proof_writes_do_nothing = true; }},
                         Case{"it never gets the file", [](Node& n) { n.serve_proof = false; }}}) {
     SCOPED_TRACE(c.what);
-    Node n(default_board());
+    UpdateNode n(default_board());
     n.boot();
     update(n, 2);  // leaves an earlier proof's file in flash
     ASSERT_EQ(n.runtime().running_version(), 2u);
@@ -469,7 +478,7 @@ TEST(OtaBoot, AVersionThatCannotInstallAnotherNeverBecomesPermanent) {
 }
 
 TEST(OtaBoot, TheProofSurvivesLostReplies) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   update(n, 2, /*hub_hears=*/false, 20);
   ASSERT_TRUE(n.runtime().on_trial());
@@ -488,7 +497,7 @@ TEST(OtaBoot, TheProofSurvivesLostReplies) {
 }
 
 TEST(OtaBoot, TheProofOnlyRunsOnTrialAndNeverTouchesAnAppSlot) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   n.boot();
   const ProofFile proof("sim", 2);
   Ota idle(n.clock, n.store, n.flash);
@@ -538,7 +547,7 @@ void run_v2(Node& n) {
 }
 
 TEST(CrashLoop, GoesBackToThePreviousVersionAndKeepsIt) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   run_v2(n);
   for (int i = 1; i < kCrashesToLoop; ++i) {
     n.crash();
@@ -596,7 +605,7 @@ TEST(CrashLoop, OnlyCrashesInARowCount) {
   };
   for (const Case& c : cases) {
     SCOPED_TRACE(c.what);
-    Node n(default_board());
+    UpdateNode n(default_board());
     run_v2(n);
     for (int i = 0; i < 3 * kCrashesToLoop; ++i) {
       n.crash();
@@ -608,7 +617,7 @@ TEST(CrashLoop, OnlyCrashesInARowCount) {
   }
   // Brownouts and power losses alone never go back, however many.
   for (const ResetCause cause : {ResetCause::kBrownout, ResetCause::kPowerOn}) {
-    Node n(default_board());
+    UpdateNode n(default_board());
     run_v2(n);
     for (int i = 0; i < 50; ++i) {
       n.sleep.info.cause = cause;
@@ -645,7 +654,7 @@ TEST(CrashLoop, NeverGoesBackToAnImageItCannotTrust) {
   };
   for (const Case& c : cases) {
     SCOPED_TRACE(c.what);
-    Node n(default_board());
+    UpdateNode n(default_board());
     run_v2(n);
     c.prepare(n);
     for (int i = 0; i < 3 * kCrashesToLoop; ++i) {
@@ -656,7 +665,7 @@ TEST(CrashLoop, NeverGoesBackToAnImageItCannotTrust) {
     EXPECT_FALSE(n.runtime().unapproved());
     EXPECT_NE(n.runtime().ota().state, OtaState::kFallingBack);
   }
-  Node first(default_board());  // never updated
+  UpdateNode first(default_board());  // never updated
   first.boot();
   for (int i = 0; i < 3 * kCrashesToLoop; ++i) first.crash();
   EXPECT_EQ(first.flash.running_slot(), 0);
@@ -665,7 +674,7 @@ TEST(CrashLoop, NeverGoesBackToAnImageItCannotTrust) {
 // If the previous version crashes too (a hardware fault, say), the node must
 // not go back and forth for ever.
 TEST(CrashLoop, GivesUpIfThePreviousVersionCrashesToo) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   run_v2(n);
   int switches = 0;
   std::uint8_t slot = 1;
@@ -686,7 +695,7 @@ TEST(CrashLoop, GivesUpIfThePreviousVersionCrashesToo) {
 
 // Each failed trial ends with a crash, but not a crash of the image that's left.
 TEST(CrashLoop, ATrialsCrashesAreNotBlamedOnTheOldVersion) {
-  Node n(default_board());
+  UpdateNode n(default_board());
   run_v2(n);
   for (int i = 1; i < kCrashesToLoop; ++i) n.crash();  // one short of a loop
   n.flash.versions[0] = 3;
@@ -702,7 +711,7 @@ TEST(CrashLoop, APowerCutAtAnyStepOfGoingBackIsRecovered) {
   std::uint32_t total = 0;
   for (std::optional<std::uint32_t> cut; !cut || *cut <= total; cut = cut ? *cut + 1 : 0) {
     SCOPED_TRACE(testing::Message() << "cut after " << cut.value_or(9999) << " of " << total);
-    Node n(default_board());
+    UpdateNode n(default_board());
     run_v2(n);
     for (int i = 1; i < kCrashesToLoop; ++i) n.crash();
     const auto before = n.power_switch.changes();
@@ -732,7 +741,7 @@ TEST(CrashLoop, APowerCutAtAnyStepOfGoingBackIsRecovered) {
 TEST(CrashLoop, AFallBackThatNeverHappenedDoesNotBlockUpdates) {
   for (const bool runtime_clears_it : {true, false}) {
     SCOPED_TRACE(runtime_clears_it);
-    Node n(default_board());
+    UpdateNode n(default_board());
     run_v2(n);
     Ota ota(n.clock, n.store, n.flash);
     ota.boot();
@@ -766,6 +775,448 @@ TEST(CrashLoop, TheScoreIgnoresGarbageAndMissingMemory) {
   CrashGuard none(nullptr);
   for (int i = 0; i < 50; ++i) none.on_start(ResetCause::kCrash);
   EXPECT_FALSE(none.crash_loop());
+}
+
+// --- the recovery program ---------------------------------------------------------------
+
+// The hub's side while the node is in recovery. Returns what it reported. Like
+// the hub, it stops offering an image once the node says it didn't work.
+std::vector<DeviceEvent> serve_recovery(Node& n, std::uint32_t version, TimeMs ms,
+                                        bool offer = true) {
+  const auto img = image(version);
+  std::vector<DeviceEvent> seen;
+  bool sent = false;
+  for (TimeMs t = 0; t < ms && n.in_recovery() && !n.power_switch.off(); t += 500) {
+    for (const auto& e : n.drain_and_ack()) {
+      seen.push_back(e);
+      if (e.kind != EventKind::kOtaStatus) continue;
+      if (e.a == static_cast<std::int32_t>(OtaState::kRecovery) && sent && e.b != 0) return seen;
+      if (e.a == static_cast<std::int32_t>(OtaState::kRecovery) && offer) {
+        n.link.downlink.push_back(offer_for(img, version));
+      } else if (e.a == static_cast<std::int32_t>(OtaState::kDownloading)) {
+        sent = true;
+        for (std::uint32_t off = e.b; off < img.size() && off < e.b + 2 * kOtaChunkMax;
+             off += kOtaChunkMax) {
+          OtaChunk c;
+          c.offset = off;
+          c.length =
+              static_cast<std::uint16_t>(std::min<std::size_t>(kOtaChunkMax, img.size() - off));
+          std::copy_n(img.begin() + off, c.length, c.data.begin());
+          n.link.downlink.push_back(c);
+        }
+      }
+    }
+    n.run_for(500);
+  }
+  return seen;
+}
+
+// The hub's side whatever runs: until `version` is approved, or time is up.
+void install(Node& n, std::uint32_t version, TimeMs ms = 3 * Recovery::kMaxWaitMs) {
+  const TimeMs end = n.clock.now_ms() + ms;
+  while (n.clock.now_ms() < end && !n.power_switch.off()) {
+    if (n.in_recovery()) {
+      (void)serve_recovery(n, version, end - n.clock.now_ms());
+    } else {
+      update(n, version);
+      if (n.in_recovery()) continue;
+      if (n.runtime().ota().active_version == version && !n.runtime().on_trial()) return;
+    }
+  }
+}
+
+// `update()` and friends must not be asked about the runtime in recovery, so
+// the ways in are explicit.
+enum class WayIn { kNothingLoads, kCrashLoop };
+
+void enter_recovery(Node& n, WayIn way) {
+  n.flash.recovery_installed = true;
+  n.boot();
+  if (way == WayIn::kNothingLoads) {
+    update(n, 2);
+    ASSERT_EQ(n.flash.running_slot(), 1);
+    // Both images are damaged; a new download makes a slot loadable again.
+    n.flash.damaged = {true, true};
+    n.boot();
+  } else {
+    for (int i = 0; i < kCrashesToLoop; ++i) n.crash();  // never updated: nothing to go back to
+  }
+  ASSERT_TRUE(n.in_recovery());
+}
+
+TEST(RecoveryProgram, ACrashLoopWithNothingToGoBackToStartsIt) {
+  UpdateNode n(default_board());
+  enter_recovery(n, WayIn::kCrashLoop);
+  const auto seen = serve_recovery(n, 0, 60'000, /*offer=*/false);
+  ASSERT_FALSE(seen.empty());
+  EXPECT_EQ(seen.front().a, static_cast<std::int32_t>(OtaState::kRecovery));
+  // With a previous version, that comes first; recovery is next.
+  UpdateNode m(default_board());
+  m.flash.recovery_installed = true;
+  run_v2(m);
+  for (int i = 0; i < kCrashesToLoop; ++i) m.crash();
+  ASSERT_FALSE(m.in_recovery());
+  EXPECT_EQ(m.flash.running_slot(), 0);
+  for (int i = 0; i < 4 * kCrashesToLoop && !m.in_recovery(); ++i) m.crash();
+  EXPECT_TRUE(m.in_recovery());
+}
+
+TEST(RecoveryProgram, AnUpdateThatIsReadyIsTriedFirst) {
+  UpdateNode n(default_board());
+  n.flash.recovery_installed = true;
+  n.boot();
+  for (int i = 1; i < kCrashesToLoop; ++i) n.crash();
+  Ota ota(n.clock, n.store, n.flash);
+  ota.boot();
+  const auto img = image(2);
+  ASSERT_TRUE(ota.offer(offer_for(img, 2), true));
+  for (std::uint32_t off = 0; off < img.size(); off += kOtaChunkMax) {
+    OtaChunk c;
+    c.offset = off;
+    c.length = static_cast<std::uint16_t>(std::min<std::size_t>(kOtaChunkMax, img.size() - off));
+    std::copy_n(img.begin() + off, c.length, c.data.begin());
+    ASSERT_TRUE(ota.chunk(c));
+  }
+  ASSERT_TRUE(ota.reboot_wanted());
+  n.crash();
+  ASSERT_FALSE(n.in_recovery());
+  EXPECT_TRUE(n.runtime().on_trial());
+  install(n, 2);
+  EXPECT_EQ(n.runtime().ota().active_version, 2u);
+  EXPECT_EQ(CrashGuard(n.sleep.crash_memory()).score(), 0u);  // a clean start for v2
+}
+
+TEST(RecoveryProgram, InstallsAFixWhateverItsVersion) {
+  for (const WayIn way : {WayIn::kNothingLoads, WayIn::kCrashLoop}) {
+    for (const std::uint32_t version : {9u, 1u}) {  // newer, and an older one known to work
+      SCOPED_TRACE(testing::Message() << static_cast<int>(way) << " v" << version);
+      UpdateNode n(default_board());
+      enter_recovery(n, way);
+      install(n, version);
+      ASSERT_FALSE(n.in_recovery());
+      EXPECT_EQ(n.runtime().ota().active_version, version);
+      expect_sound(n);
+      EXPECT_FALSE(n.runtime().ota().previous_good);  // the one it replaced is no refuge
+      n.boot();
+      ASSERT_FALSE(n.in_recovery());
+      expect_sound(n);
+      update(n, 10);
+      EXPECT_EQ(n.runtime().ota().active_version, 10u);
+      EXPECT_TRUE(n.runtime().ota().previous_good);
+    }
+  }
+}
+
+// The fix fails too: it dies before its first line, or never passes its
+// proof. The node must come back to recovery, not be left restarting it.
+TEST(RecoveryProgram, AFailedFixComesBackToRecovery) {
+  for (const WayIn way : {WayIn::kNothingLoads, WayIn::kCrashLoop}) {
+    for (const bool dies : {true, false}) {
+      for (const bool anti_rollback : {false, true}) {
+        SCOPED_TRACE(testing::Message() << static_cast<int>(way) << " dies=" << dies
+                                        << " anti_rollback=" << anti_rollback);
+        UpdateNode n(default_board());
+        n.flash.boot.anti_rollback = anti_rollback;
+        enter_recovery(n, way);
+        const std::uint8_t target = n.recovery().ota().active_slot ^ 1;
+        if (dies) n.flash.dies_at_start = target;
+        n.serve_proof = false;
+        bool failed = false;
+        for (int round = 0; round < 8 && !failed; ++round) {
+          (void)serve_recovery(n, 5, Recovery::kMaxWaitMs);
+          if (!n.in_recovery()) n.run_for(NodeRuntime::kTrialMs + 1'000);
+          ASSERT_FALSE(n.flash.stuck_restarting) << "restarting the failed image for ever";
+          failed = n.in_recovery() && n.recovery().ota().state == OtaState::kRolledBack;
+        }
+        ASSERT_TRUE(failed);
+        EXPECT_FALSE(n.flash.has_image(target));
+        EXPECT_EQ(n.flash.boot.efuse, anti_rollback ? 1u : 0u);
+        for (int i = 0; i < 3; ++i) {
+          n.boot();
+          ASSERT_TRUE(n.in_recovery());
+        }
+        // It says so, so the hub doesn't offer the same image for ever.
+        n.link.uplink.clear();
+        const auto seen = serve_recovery(n, 0, Recovery::kMaxWaitMs, /*offer=*/false);
+        ASSERT_FALSE(seen.empty());
+        EXPECT_EQ(seen.back().b, static_cast<std::uint32_t>(Recovery::LastUpdate::kTrialFailed));
+        n.flash.dies_at_start.reset();
+        n.serve_proof = true;
+        install(n, 6);
+        ASSERT_FALSE(n.in_recovery());
+        EXPECT_EQ(n.runtime().ota().active_version, 6u);
+      }
+    }
+  }
+}
+
+void recovery_power_cuts(WayIn way, bool fix_works, std::uint32_t slice) {
+  std::uint32_t total = 0;
+  bool restart_was_cut = false;
+  const auto run = [&](std::optional<std::uint32_t> cut, std::uint32_t restart_cut) {
+    UpdateNode n(default_board());
+    enter_recovery(n, way);
+    if (!fix_works) n.flash.dies_at_start = n.recovery().ota().active_slot ^ 1;
+    const auto before = n.power_switch.changes();
+    if (cut) n.cut_power_after(*cut);
+    if (fix_works) {
+      install(n, 5);
+    } else {
+      (void)serve_recovery(n, 5, Recovery::kMaxWaitMs, true);
+    }
+    if (!cut) {
+      total = n.power_switch.changes() - before;
+      return;
+    }
+    n.power_switch.restore();
+    n.cut_power_after(restart_cut);
+    n.boot();
+    n.run_for(20);
+    restart_was_cut = n.power_switch.off();
+    n.power_switch.restore();
+    n.boot();
+    ASSERT_TRUE(n.flash.boot.running().has_value()) << "nothing starts";
+    ASSERT_FALSE(n.flash.stuck_restarting) << "restarting the failed image for ever";
+    n.run_for(20);
+    n.flash.dies_at_start.reset();
+    install(n, 6);
+    ASSERT_FALSE(n.in_recovery()) << "the next fix failed";
+    EXPECT_EQ(n.runtime().ota().active_version, 6u) << "the next fix failed";
+    expect_sound(n);
+  };
+  run(std::nullopt, 0);
+  ASSERT_GT(total, 10u);
+  for (std::uint32_t cut = slice; cut <= total; cut += kSlices) {
+    restart_was_cut = true;
+    for (std::uint32_t restart_cut = 0; restart_was_cut; ++restart_cut) {
+      SCOPED_TRACE(testing::Message()
+                   << "cut after " << cut << " of " << total << ", then after " << restart_cut);
+      ASSERT_LT(restart_cut, 100u);
+      run(cut, restart_cut);
+      if (testing::Test::HasFailure()) return;
+    }
+  }
+}
+
+// Every cut, in slices, as above.
+#define TALOS_INSTALL_NOTHING(n)                                         \
+  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterNothingLoaded##n) { \
+    recovery_power_cuts(WayIn::kNothingLoads, true, n);                  \
+  }
+#define TALOS_INSTALL_CRASHES(n)                                      \
+  TEST(RecoveryProgram, PowerCutsWhileInstallingAfterACrashLoop##n) { \
+    recovery_power_cuts(WayIn::kCrashLoop, true, n);                  \
+  }
+#define TALOS_FAIL_NOTHING(n)                                           \
+  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterNothingLoaded##n) { \
+    recovery_power_cuts(WayIn::kNothingLoads, false, n);                \
+  }
+#define TALOS_FAIL_CRASHES(n)                                        \
+  TEST(RecoveryProgram, PowerCutsWhileAFixFailsAfterACrashLoop##n) { \
+    recovery_power_cuts(WayIn::kCrashLoop, false, n);                \
+  }
+TALOS_INSTALL_NOTHING(0)
+TALOS_INSTALL_NOTHING(1)
+TALOS_INSTALL_NOTHING(2)
+TALOS_INSTALL_NOTHING(3)
+TALOS_INSTALL_NOTHING(4)
+TALOS_INSTALL_NOTHING(5)
+TALOS_INSTALL_NOTHING(6)
+TALOS_INSTALL_NOTHING(7)
+TALOS_INSTALL_CRASHES(0)
+TALOS_INSTALL_CRASHES(1)
+TALOS_INSTALL_CRASHES(2)
+TALOS_INSTALL_CRASHES(3)
+TALOS_INSTALL_CRASHES(4)
+TALOS_INSTALL_CRASHES(5)
+TALOS_INSTALL_CRASHES(6)
+TALOS_INSTALL_CRASHES(7)
+TALOS_FAIL_NOTHING(0)
+TALOS_FAIL_NOTHING(1)
+TALOS_FAIL_NOTHING(2)
+TALOS_FAIL_NOTHING(3)
+TALOS_FAIL_NOTHING(4)
+TALOS_FAIL_NOTHING(5)
+TALOS_FAIL_NOTHING(6)
+TALOS_FAIL_NOTHING(7)
+TALOS_FAIL_CRASHES(0)
+TALOS_FAIL_CRASHES(1)
+TALOS_FAIL_CRASHES(2)
+TALOS_FAIL_CRASHES(3)
+TALOS_FAIL_CRASHES(4)
+TALOS_FAIL_CRASHES(5)
+TALOS_FAIL_CRASHES(6)
+TALOS_FAIL_CRASHES(7)
+#undef TALOS_INSTALL_NOTHING
+#undef TALOS_INSTALL_CRASHES
+#undef TALOS_FAIL_NOTHING
+#undef TALOS_FAIL_CRASHES
+
+// The app had downloaded most of an update when neither image could start any
+// more. Recovery finishes the download, and the power goes before it hands
+// the image over. The bootloader must start recovery, not that image.
+TEST(RecoveryProgram, AnImageItFinishedNeverStartsWithoutATrial) {
+  UpdateNode n(default_board());
+  n.flash.recovery_installed = true;
+  n.boot();
+  update(n, 2);
+  const auto img = image(3);
+  const auto send = [&](Ota& ota, std::uint32_t to) {
+    while (ota.record().received < to) {
+      OtaChunk c;
+      c.offset = ota.record().received;
+      c.length =
+          static_cast<std::uint16_t>(std::min<std::size_t>(kOtaChunkMax, img.size() - c.offset));
+      std::copy_n(img.begin() + c.offset, c.length, c.data.begin());
+      ASSERT_TRUE(ota.chunk(c));
+    }
+  };
+  Ota app(n.clock, n.store, n.flash);
+  app.boot();
+  ASSERT_TRUE(app.offer(offer_for(img, 3), true));
+  n.flash.damaged[1] = true;
+  n.boot();
+  ASSERT_TRUE(n.in_recovery());
+  Ota recovery(n.clock, n.store, n.flash);
+  recovery.boot();
+  ASSERT_EQ(recovery.record().state, OtaState::kDownloading);
+  send(recovery, kImageSize);
+  ASSERT_TRUE(n.flash.has_image(0));  // whole, but not handed over
+  ASSERT_TRUE(recovery.reboot_wanted());
+  n.flash.dies_at_start = 0;
+  n.boot();
+  EXPECT_FALSE(n.flash.stuck_restarting);
+  ASSERT_TRUE(n.in_recovery());
+  EXPECT_EQ(n.flash.early_deaths, 0u);
+}
+
+TEST(RecoveryProgram, NothingCanEraseOrOverwriteIt) {
+  UpdateNode n(default_board());
+  n.flash.recovery_installed = true;
+  n.boot();
+  const std::uint8_t byte = 0;
+  EXPECT_FALSE(n.flash.erase(IFlash::kRecoverySlot));
+  EXPECT_FALSE(n.flash.erase_block(IFlash::kRecoverySlot, 0));
+  EXPECT_FALSE(n.flash.write(IFlash::kRecoverySlot, 0, &byte, 1));
+  EXPECT_FALSE(n.flash.anchor_recovery());  // only the recovery program itself can
+  for (std::uint32_t v = 2; v < 8; ++v) {
+    update(n, v);
+    ASSERT_LE(n.flash.running_slot(), 1);  // updates never use it
+  }
+}
+
+// The radio is what empties the cells, so its time on is bounded.
+TEST(RecoveryProgram, TheRadioIsMostlyOff) {
+  constexpr TimeMs kHour = 60u * 60u * 1000u;
+  constexpr TimeMs kWeek = 7u * 24u * kHour;
+  {
+    UpdateNode n(default_board());
+    enter_recovery(n, WayIn::kCrashLoop);
+    n.link.connected = false;  // no hub at all
+    n.run_for(kWeek);
+    EXPECT_LT(n.recovery_radio.on_ms, kWeek * 4 / 100);
+    EXPECT_GT(n.recovery_radio.on_ms, kWeek * 2 / 100);  // but it does keep looking
+    n.link.connected = true;                             // the hub is back
+    n.link.uplink.clear();
+    EXPECT_FALSE(serve_recovery(n, 0, Recovery::kMaxWaitMs + 60'000, false).empty());
+  }
+  {
+    UpdateNode n(default_board());
+    enter_recovery(n, WayIn::kCrashLoop);
+    (void)serve_recovery(n, 0, 24 * kHour, /*offer=*/false);  // a hub with nothing to offer
+    EXPECT_LT(n.recovery_radio.on_ms, 24 * kHour / 100);
+    ASSERT_TRUE(n.in_recovery());
+  }
+  {
+    UpdateNode n(default_board());  // a hub that offers an update and never sends it
+    enter_recovery(n, WayIn::kCrashLoop);
+    for (TimeMs t = 0; t < 24 * kHour; t += 1'000) {
+      if (!n.drain_and_ack().empty()) n.link.downlink.push_back(offer_for(image(5), 5));
+      n.run_for(1'000);
+    }
+    EXPECT_EQ(n.recovery().ota().state, OtaState::kDownloading);
+    EXPECT_LT(n.recovery_radio.on_ms, 24 * kHour * 6 / 100);
+  }
+}
+
+TEST(RecoveryProgram, ItsOwnCrashesDontKeepTheRadioOn) {
+  UpdateNode n(default_board());
+  enter_recovery(n, WayIn::kNothingLoads);
+  for (int i = 0; i < 20; ++i) {
+    n.crash();
+    ASSERT_TRUE(n.in_recovery());
+    n.run_for(Recovery::kCrashWaitMs - 1'000);
+    ASSERT_EQ(n.recovery_radio.on_ms, 0u);
+  }
+  n.run_for(2'000);
+  EXPECT_TRUE(n.recovery_radio.on);  // but it does try again
+}
+
+TEST(RecoveryProgram, AStalledDownloadResumesInALaterSession) {
+  UpdateNode n(default_board());
+  enter_recovery(n, WayIn::kCrashLoop);
+  const auto img = image(5);
+  n.run_for(100);
+  (void)n.drain_and_ack();
+  n.link.downlink.push_back(offer_for(img, 5));
+  n.run_for(100);
+  ASSERT_EQ(n.recovery().ota().state, OtaState::kDownloading);
+  OtaChunk c;
+  c.length = kOtaChunkMax;
+  std::copy_n(img.begin(), kOtaChunkMax, c.data.begin());
+  n.link.downlink.push_back(c);
+  n.run_for(100);
+  EXPECT_EQ(n.recovery().ota().received, kOtaChunkMax);
+  n.link.connected = false;
+  n.run_for(Recovery::kStallMs + 1'000);
+  EXPECT_FALSE(n.recovery_radio.on);
+  n.link.connected = true;
+  n.link.uplink.clear();
+  install(n, 5);
+  ASSERT_FALSE(n.in_recovery());
+  EXPECT_EQ(n.runtime().ota().active_version, 5u);
+}
+
+TEST(RecoveryProgram, TheOwnerCanHaveTheAppTriedAgain) {
+  UpdateNode n(default_board());
+  enter_recovery(n, WayIn::kCrashLoop);
+  n.run_for(100);
+  n.link.downlink.push_back(RebootRequest{});
+  n.run_for(100);
+  ASSERT_FALSE(n.in_recovery());
+  for (int i = 1; i < kCrashesToLoop; ++i) {
+    n.crash();
+    ASSERT_FALSE(n.in_recovery()) << i;  // all five again
+  }
+  n.crash();
+  EXPECT_TRUE(n.in_recovery());
+}
+
+// The hub drops a repeated (epoch, seq), so an epoch is stored before its first
+// report, and the app's next one is higher.
+TEST(RecoveryProgram, ItsReportsAreNeverMistakenForOldOnes) {
+  UpdateNode n(default_board());
+  enter_recovery(n, WayIn::kNothingLoads);
+  std::uint32_t last = 0;
+  for (int i = 0; i < 3; ++i) {
+    n.link.uplink.clear();
+    const auto seen = serve_recovery(n, 0, 30'000, false);
+    ASSERT_FALSE(seen.empty());
+    EXPECT_GT(seen.front().boot_epoch, last);
+    EXPECT_EQ(seen.front().seq, 1u);
+    last = seen.front().boot_epoch;
+    n.boot();
+  }
+  n.link.uplink.clear();
+  n.store.fail_puts = 1;  // can't be stored: silent until it can
+  n.boot();
+  n.run_for(Recovery::kRetryMs - 1'000);
+  EXPECT_TRUE(n.link.uplink.empty());
+  n.run_for(10'000);
+  EXPECT_FALSE(n.link.uplink.empty());
+  install(n, 5);
+  ASSERT_FALSE(n.in_recovery());
+  EXPECT_GT(n.runtime().boot_epoch(), last);
 }
 
 }  // namespace

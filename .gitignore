@@ -35,6 +35,7 @@ firmware/esp_idf/build_production/
 firmware/esp_idf/build_ota/
 firmware/esp_idf_recovery/build/
 firmware/esp_idf_recovery/build_production/
+firmware/esp_idf_recovery/build_ota/
 # Secure Boot signing keys and flash-encryption keys are the owner's, kept offline (provisioning.md).
 *.pem
 secure_boot_signing_key*

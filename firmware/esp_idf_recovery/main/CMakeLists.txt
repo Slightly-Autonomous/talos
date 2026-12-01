@@ -10,6 +10,7 @@ idf_component_register(
     "${TALOS_ROOT}/firmware/portable/serial_link.cc"
     "${TALOS_ROOT}/firmware/portable/wire.cc"
     "${TALOS_ROOT}/firmware/portable/ota.cc"
+    "${TALOS_ROOT}/firmware/portable/recovery.cc"
     "${TALOS_ROOT}/common/coap/coap.cc"
     "${TALOS_ROOT}/common/sha256/sha256.cc"
   INCLUDE_DIRS "." "${NODE}" "${TALOS_ROOT}"

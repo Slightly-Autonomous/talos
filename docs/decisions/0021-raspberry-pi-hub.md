@@ -215,20 +215,40 @@ their tests on real boards. Only the boards those tests run on are built with it
 
 **Recovery goes in a third OTA slot (`ota_2`), not a factory one.** ESP-IDF's anti-rollback doesn't support a factory
 app. Its source also says "only two ota_app", so three slots with anti-rollback **must be tested with emulated eFuses
-before any production board**. Of the slots, the bootloader tries `ota_2` last. A first recovery program (Thread, hub link and updater)
-is 536,608 bytes, or 589,824 bytes in the unsigned production build: it fits, with about 30 % of its slot free. It
-measures size only, and nothing installs it.
+before any production board**. Of the slots, the bootloader tries `ota_2` last. A first, size-only version was
+536,608 bytes, or 589,824 bytes in the unsigned production build: about 30 % of the slot stays free.
 - **It can't outlive a secure-version bump.** A bump locks out every image with a lower version, the
   recovery image included. So never bump it until the recovery image has been replaced with one that has the new version
   (a separate, owner-approved step). It must never carry a *higher* version either: if it were ever marked valid, it
   would lock out every app for good (`BootModel.ARecoveryImageWithAHighSecureVersionCouldLockOutEveryApp`).
 
+**The recovery program** (`firmware/portable/recovery.h`, `firmware/esp_idf_recovery`; simulated and compiled only):
+- **When it runs:** neither app can be loaded, or the approved one keeps crashing and there's no previous one to go back
+  to. An update that is already downloaded and ready is tried first. It starts no sensors, rails or lamps.
+- **It protects itself before it erases or writes anything** (`anchor_recovery`): the bootloader then goes back to it.
+  It first did this only before handing an image over, and the power-cut test found that this could **brick a
+  board**. As soon as a download is whole, the bootloader starts it ahead of `ota_2` after a power cut, with no trial.
+  If that image dies before its first line, the board restarts it for ever. This also covers a download the app started.
+  - The simulator had hidden this. It took a few written bytes for a whole image; now it needs all of them.
+- **What it installs:** any version the hub offers, older ones too (anti-rollback still applies in the bootloader). It
+  keeps the approved image and writes the other slot. The new image passes the usual trial and proof. If that fails, recovery
+  comes back, erases it, and reports why. Nothing can erase or write `ota_2`.
+- **Battery:** the radio is on in short sessions. With no hub: 2 minutes, then 5 minutes to an hour off. With a hub but
+  nothing to do: about 10 seconds, every 5 minutes in the first hour and then hourly. **So a fix can take an hour to
+  start.** A stalled download pauses and resumes. After its own crash it waits 15 minutes with the radio off. In
+  simulation the radio was on under 4 % of a week with no hub, and under 1 % of a day with an idle one. What that
+  costs, also with the rails as the app left them, is a bench check.
+- **The hub** shows the node as `FAULTED: NOT SENSING`, also while recovery downloads. When the node goes quiet it is
+  `OFFLINE`, still with that note, and an open lid doesn't hide it. An image that failed isn't offered again without a new campaign.
+- A hub reboot request makes it try the app again, with five new crashes allowed. Until it protects itself, so does a
+  power cut, because that clears the crash score.
+- CI fails unless the production app and recovery images have the same secure version.
+
 **Still to do, before any real board takes an update:**
-1. Recovery as the last resort, when there is no previous image to go back to. The hub keeps the soak and the rollout
-   order. A node never refuses a fix because it is "soaking": that could lock it out.
-2. The recovery program itself, with limits on its battery use, and the hub showing that the node isn't sensing.
-3. Tests across versions (N-1 to N to N+1, old and new hubs, saved data, bad images), and emulated eFuses.
-4. Tests on real boards, then a canary that updates twice, before a wider rollout (stage 6).
+1. The hub keeps the soak and the rollout order. A node never refuses a fix because it is "soaking": that could
+   lock it out.
+2. Tests across versions (N-1 to N to N+1, old and new hubs, saved data, bad images), and emulated eFuses.
+3. Tests on real boards, then a canary that updates twice, before a wider rollout (stage 6).
 
 ## Layout
 | Path | Holds |

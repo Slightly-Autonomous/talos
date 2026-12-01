@@ -1,0 +1,2 @@
+# The node's own options (CONFIG_TALOS_OTA_ENABLED), so both programs follow the same switch.
+rsource "../../esp_idf/main/Kconfig.projbuild"

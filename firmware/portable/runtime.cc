@@ -585,6 +585,8 @@ void NodeRuntime::emit_ota_status(Priority priority) {
 // in the bootloader); otherwise the next reset rolls it back.
 void NodeRuntime::try_confirm() {
   if (on_trial() && board_ok_ && ota_.proven() && ota_.confirm()) {
+    // Any crashes so far were the old image's.
+    if (sleep_) CrashGuard(sleep_->crash_memory()).clear();
     emit_ota_status(Priority::kP1State);
   }
 }

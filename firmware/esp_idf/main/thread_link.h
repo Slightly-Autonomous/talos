@@ -38,6 +38,8 @@ class ThreadDatagram final : public IDatagram {
   // Attached to a parent (child role or better) and able to reach the hub.
   bool attached() const;
   void set_profile(PowerProfile profile);
+  // Stops or restarts Thread. Stopped, the radio is off (the recovery program).
+  void set_enabled(bool on);
 
   bool send(const std::uint8_t* data, std::size_t n) override;
   std::size_t receive(std::uint8_t* buf, std::size_t cap) override;

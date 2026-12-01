@@ -158,6 +158,9 @@ class IFlash {
   // the space reserved for an update's proof, at least kProofMaxBytes.
   static constexpr std::uint8_t kProofSlot = 0xFE;
   static constexpr std::uint32_t kProofMaxBytes = 32 * 1024;
+  // The recovery program's slot. It can be started and nothing else: it is never
+  // erased or written, and an update never targets it.
+  static constexpr std::uint8_t kRecoverySlot = 2;
   // None of these may touch the slot that is running.
   virtual bool erase(std::uint8_t slot) = 0;
   virtual bool write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
@@ -174,6 +177,12 @@ class IFlash {
   // The next reset starts `slot` on trial. Fails, changing nothing, if its
   // image can't be started (hash, signature, secure version).
   virtual bool select_slot(std::uint8_t slot) = 0;
+  // For the recovery program, before it writes anything: makes it what the
+  // bootloader goes back to. Selecting a slot replaces the older of only two boot
+  // records. Without this, a failed trial could leave no usable record, and
+  // the bootloader would then start the failed image again and again. Changes
+  // nothing if it's already so.
+  virtual bool anchor_recovery() = 0;
   // The running image passed its health check: cancel the rollback. True if
   // there was nothing to cancel.
   virtual bool mark_running_valid() = 0;

@@ -46,6 +46,7 @@ enum class OtaState : std::uint8_t {
   // Stored, reported as kRolledBack: going back to the previous image because
   // the approved one keeps crashing (crash_guard.h).
   kFallingBack = 7,
+  kRecovery = 8,  // only reported, never stored: in the recovery program, not sensing
 };
 
 struct OtaRecord {
@@ -57,7 +58,11 @@ struct OtaRecord {
   std::uint8_t trial_starts : 4 = 0;
   // The other slot holds an image that was approved, and nothing has touched
   // it since: where a crash loop goes back to.
-  std::uint8_t previous_good : 4 = 0;
+  std::uint8_t previous_good : 1 = 0;
+  // This update is being installed by the recovery program, so the image it
+  // replaces isn't one to go back to.
+  std::uint8_t from_recovery : 1 = 0;
+  std::uint8_t spare : 2 = 0;
   std::uint32_t active_version = 1;
   std::uint32_t target_version = 0;
   std::uint32_t size = 0;
@@ -92,6 +97,9 @@ class Ota {
   // This approved image keeps crashing: hands the previous one to the
   // bootloader. True: reboot now. False if there is none, or it failed too.
   bool fall_back();
+  // Keeps crashing, and there's nothing to go back to: hands the recovery
+  // program to the bootloader. True: reboot now. False if there is none.
+  bool enter_recovery();
   // A normal start (no crash loop) with a fall-back that never happened: power
   // went before the switch, and took the crash score with it. Forgets it.
   void abandon_fall_back();
@@ -133,6 +141,12 @@ class Ota {
   bool proof_offer(const OtaOffer& offer);
   bool proof_chunk(const OtaChunk& chunk);
   void adopt_running(std::uint8_t running);
+  BootDecision boot_in_recovery();
+  // In recovery, true once it's what the bootloader goes back to. Needed before
+  // any erase or write: as soon as an image is whole, the bootloader would
+  // start it ahead of recovery after a power cut, without a trial.
+  bool safe_to_write();
+  bool in_recovery() const { return flash_.running_slot() == IFlash::kRecoverySlot; }
   void trial_failed();
   void finish_fall_back();
   // Erases the blocks `size` bytes need, feeding the watchdog per block.
@@ -156,6 +170,7 @@ class Ota {
     bool passed = false;
   };
   Proof proof_;
+  bool anchored_ = false;
   TimeMs last_progress_ms_ = 0;  // uptime of the last offer or chunk
 };
 

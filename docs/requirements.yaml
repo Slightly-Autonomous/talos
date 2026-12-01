@@ -26,7 +26,7 @@ requirements:
   - id: REQ-004
     statement: Firmware can be factory flashed, OTA updated and recovered
     subsystem: firmware.ota
-    test: "simulation only: //firmware/sim:node_test (Ota.*), //firmware/sim:ota_boot_test (bootloader model, power cut before every stored change). The ESP32-H2 code is only compiled, and real boards refuse updates (CONFIG_TALOS_OTA_ENABLED off); recovery is not built yet (ADR 0021, Sensor updates)"
+    test: "simulation only: //firmware/sim:node_test (Ota.*), //firmware/sim:ota_boot_test (bootloader model, power cut before every stored change). The ESP32-H2 code is only compiled, and real boards refuse updates (CONFIG_TALOS_OTA_ENABLED off) (ADR 0021, Sensor updates)"
     severity: critical
     status: requested
     tl_sn_002: "applies: factory flash over the node's USB-C (USB Serial/JTAG) through one command, REQ-047"
@@ -436,6 +436,12 @@ requirements:
     statement: An approved version that keeps crashing is replaced by the previous approved one, without the hub, only if that image is untouched; brownouts, power losses, USB resets and a trial's crashes don't count; it never goes back and forth for ever, and no interrupted fall-back can block later updates
     subsystem: firmware.ota
     test: "//firmware/sim:ota_boot_test (CrashLoop.*, AnUnapprovedImageNeverDeepSleeps); memory that survives a crash on real boards pending"
+    severity: critical
+    status: verified_sim
+  - id: REQ-073
+    statement: When no app can be trusted, a node runs a recovery program that updates can't erase or overwrite, installs a working version from the hub, and comes back to recovery if that fails; no power cut, at any step, can leave it restarting a failed image; its radio is mostly off; and the hub shows that the node is not sensing
+    subsystem: firmware.ota
+    test: "//firmware/sim:ota_boot_test (RecoveryProgram.*, power cut before every stored change), //server:coap_test (RecoveryIsAFaultAndAFailedFixIsNotOfferedAgain), ESP32-H2 CI build; real boards pending"
     severity: critical
     status: verified_sim
   - id: REQ-070

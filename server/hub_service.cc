@@ -769,6 +769,10 @@ Result<std::vector<fw::Downlink>> HubService::device_exchange(
     c.state = "done";
   } else if (ota == 5 && c.state != "scheduled") {
     c.state = "rolled_back";
+  } else if (ota == 8 && t->recovery_last_update != 0 &&
+             (c.state == "downloading" || c.state == "pending_verify")) {
+    // Back in recovery: this image didn't work. A new campaign may try another.
+    c.state = t->recovery_last_update == 1 ? "rolled_back" : "failed";
   } else if (ota == 4) {
     c.state = "failed";
   } else if (ota == 3 || ota == 6) {

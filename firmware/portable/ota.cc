@@ -23,6 +23,8 @@ BootDecision Ota::boot() {
   saved_received_ = rec_.received;
   last_progress_ms_ = clock_.now_ms();
   proof_ = Proof{};
+  anchored_ = false;
+  if (in_recovery()) return boot_in_recovery();
   const std::uint8_t running = flash_.running_slot();
   const bool on_trial = flash_.running_on_trial();
   BootDecision d;
@@ -43,7 +45,8 @@ BootDecision Ota::boot() {
         rec_.state = OtaState::kIdle;
         rec_.active_slot = rec_.target_slot;
         rec_.active_version = rec_.target_version;
-        rec_.previous_good = 1;
+        rec_.previous_good = !rec_.from_recovery;
+        rec_.from_recovery = 0;
         (void)save();
       } else if (running != rec_.active_slot) {
         adopt_running(running);
@@ -80,6 +83,33 @@ BootDecision Ota::boot() {
   d.version = running == rec_.target_slot && running != rec_.active_slot ? rec_.target_version
                                                                          : rec_.active_version;
   running_version_ = d.version;
+  return d;
+}
+
+bool Ota::safe_to_write() {
+  if (!in_recovery()) return true;
+  if (!anchored_) anchored_ = flash_.anchor_recovery();
+  return anchored_;
+}
+
+// Neither app is running, so the record's active slot stays as it is: an
+// update goes to the other one.
+BootDecision Ota::boot_in_recovery() {
+  BootDecision d;
+  d.slot = IFlash::kRecoverySlot;
+  d.version = running_version_ = 0;
+  if (rec_.state == OtaState::kPendingVerify ||
+      (rec_.state == OtaState::kReadyToBoot && rec_.trial_starts >= kMaxTrialStarts)) {
+    trial_failed();
+    d.rolled_back = true;
+  } else if (rec_.state == OtaState::kFallingBack) {
+    rec_.state = OtaState::kIdle;
+    (void)save();
+  } else if ((rec_.state == OtaState::kDownloading || rec_.state == OtaState::kReadyToBoot) &&
+             !rec_.from_recovery) {
+    rec_.from_recovery = 1;  // the app had started it
+    (void)save();
+  }
   return d;
 }
 
@@ -132,6 +162,15 @@ bool Ota::fall_back() {
   return false;
 }
 
+bool Ota::enter_recovery() {
+  if (in_recovery() || flash_.running_on_trial() || rec_.previous_good ||
+      rec_.state == OtaState::kFallingBack || rec_.state == OtaState::kReadyToBoot) {
+    return false;  // something else comes first
+  }
+  feed();
+  return flash_.select_slot(IFlash::kRecoverySlot);
+}
+
 void Ota::abandon_fall_back() {
   if (rec_.state != OtaState::kFallingBack || settling()) return;
   rec_.state = OtaState::kIdle;
@@ -155,6 +194,7 @@ void Ota::finish_fall_back() {
 
 bool Ota::activate() {
   if (rec_.state != OtaState::kReadyToBoot) return false;
+  if (!safe_to_write()) return false;  // tried again later
   const OtaRecord before = rec_;
   rec_.trial_starts = (rec_.trial_starts + 1) & 0xF;
   // Recorded first: a trial the record doesn't know about couldn't be confirmed.
@@ -199,10 +239,11 @@ bool Ota::offer(const OtaOffer& offer, bool power_ok) {
     const bool stalled = clock_.now_ms() - last_progress_ms_ >= kStallMs;
     if (offer.version <= rec_.target_version && !stalled) return false;
   }
-  if (offer.size == 0 || offer.size > flash_.slot_capacity() ||
-      offer.version <= rec_.active_version) {
-    return false;  // empty, too large, or a downgrade
-  }
+  if (offer.size == 0 || offer.size > flash_.slot_capacity()) return false;
+  // A downgrade. In recovery any version may be the one that works. (With
+  // anti-rollback, the bootloader still refuses one that is too old.)
+  if (!in_recovery() && offer.version <= rec_.active_version) return false;
+  if (!safe_to_write()) return false;
   // About to erase it, so it's no longer somewhere to go back to. Recorded first.
   if (rec_.previous_good) {
     rec_.previous_good = 0;
@@ -211,8 +252,11 @@ bool Ota::offer(const OtaOffer& offer, bool power_ok) {
       return false;
     }
   }
-  // The slot that isn't running, whatever the record says.
-  rec_.target_slot = static_cast<std::uint8_t>(flash_.running_slot() ^ 1u);
+  // The slot that isn't running, whatever the record says. In recovery, not the
+  // approved image: it may still start, and a power cut must not cost both.
+  const std::uint8_t keep = in_recovery() ? rec_.active_slot & 1u : flash_.running_slot();
+  rec_.target_slot = static_cast<std::uint8_t>(keep ^ 1u);
+  rec_.from_recovery = in_recovery();
   if (!erase_for(rec_.target_slot, offer.size)) return false;
   rec_.state = OtaState::kDownloading;
   rec_.target_version = offer.version;
@@ -281,6 +325,7 @@ bool Ota::chunk(const OtaChunk& c) {
       c.length > kOtaChunkMax || rec_.received + c.length > rec_.size) {
     return false;
   }
+  if (!safe_to_write()) return false;  // the app may have started this download
   if (!flash_.write(rec_.target_slot, c.offset, c.data.data(), c.length)) return false;
   rec_.received += c.length;
   last_progress_ms_ = clock_.now_ms();
@@ -300,7 +345,8 @@ bool Ota::confirm() {
   rec_.state = OtaState::kIdle;
   rec_.active_slot = rec_.target_slot;
   rec_.active_version = rec_.target_version;
-  rec_.previous_good = 1;  // the image this one replaced
+  rec_.previous_good = !rec_.from_recovery;  // the image this one replaced
+  rec_.from_recovery = 0;
   return save();
 }
 

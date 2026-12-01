@@ -1,5 +1,6 @@
 // Notices an approved image that keeps crashing, and goes back to the previous
-// one (ADR 0021 stage 1d). A trial needs none of this: any reset ends it.
+// one, or else to the recovery program (ADR 0021 stage 1d). A trial needs none of this: any reset
+// ends it.
 //
 // A score in memory that survives a crash, not the power:
 //   - each crash (panic, watchdog, lockup) adds kCrashPoints;
@@ -92,9 +93,11 @@ inline bool escape_crash_loop(ISleep& sleep, Ota& ota) {
     guard.clear();  // the crash was the trial image's, not this one's
     return false;
   }
-  // The score stays until the previous image has settled in: if that fails
-  // too, this image must not need five more crashes before it tries again.
-  return ota.fall_back();
+  // An update that's ready may be the fix.
+  if (ota.reboot_wanted()) return ota.activate();
+  // The score stays until another image is approved: if the previous one fails
+  // too, or recovery resets, this one must not need five more crashes.
+  return ota.fall_back() || ota.enter_recovery();
 }
 
 }  // namespace talos::fw

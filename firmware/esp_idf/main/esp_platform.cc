@@ -422,11 +422,16 @@ void Watchdog::feed() {
 
 namespace {
 
-const esp_partition_t* app_slot(std::uint8_t slot) {
-  if (slot > 1) return nullptr;
+const esp_partition_t* ota_partition(std::uint8_t slot) {
   return esp_partition_find_first(
       ESP_PARTITION_TYPE_APP,
       static_cast<esp_partition_subtype_t>(ESP_PARTITION_SUBTYPE_APP_OTA_MIN + slot), nullptr);
+}
+
+// The two slots updates use. Everything that reads, erases or writes goes
+// through here, so the recovery program's slot can't be touched.
+const esp_partition_t* app_slot(std::uint8_t slot) {
+  return slot <= 1 ? ota_partition(slot) : nullptr;
 }
 
 // Also the space for an update's proof (partitions.csv: ota_proof).
@@ -508,10 +513,27 @@ bool Flash::running_on_trial() const {
          state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
+// Only the recovery program, which must not depend on otadata's old contents.
+bool Flash::anchor_recovery() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  if (!running || running_slot() != kRecoverySlot) return false;
+  const auto is_next = [running] {
+    const esp_partition_t* next = esp_ota_get_boot_partition();
+    return next && next->address == running->address;
+  };
+  if (!is_next() && esp_ota_set_boot_partition(running) != ESP_OK) return false;
+  // Writes nothing if it's already valid. With anti-rollback it burns this
+  // image's secure version, which must never be higher than the apps'
+  // (CI checks: firmware/tools/app_version.py).
+  return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK && is_next();
+}
+
 // Checks the whole image first (hash, signature, secure version).
 bool Flash::select_slot(std::uint8_t slot) {
-  const esp_partition_t* p = slot <= 1 ? writable(slot) : nullptr;
-  return p && esp_ota_set_boot_partition(p) == ESP_OK;
+  const esp_partition_t* p = slot == kRecoverySlot ? ota_partition(slot)
+                             : slot <= 1           ? writable(slot)
+                                                   : nullptr;
+  return p && slot != running_slot() && esp_ota_set_boot_partition(p) == ESP_OK;
 }
 
 bool Flash::mark_running_valid() {

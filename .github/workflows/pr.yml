@@ -202,7 +202,7 @@ jobs:
           python3 ../tools/app_version.py build_ota/talos_node.bin 2
           python3 ../tools/check_flash.py layout partitions.csv sdkconfig build_ota/sdkconfig
           python3 ../tools/check_flash.py size app build/talos_node.bin build_ota/talos_node.bin
-      - name: Measure the recovery program (ADR 0021 stage 1d; nothing installs it yet)
+      - name: Build the recovery program (ADR 0021 stage 1d)
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
@@ -220,6 +220,14 @@ jobs:
           python3 ../tools/check_flash.py layout ../esp_idf/partitions.csv build/sdkconfig build_production/sdkconfig
           python3 ../tools/check_flash.py size recovery build/talos_recovery.bin build_production/talos_recovery.bin
           grep -q '^CONFIG_SECURE_BOOT=y' build_production/sdkconfig
+          for b in build build_production; do
+            grep -q '^# CONFIG_TALOS_OTA_ENABLED is not set' "$b/sdkconfig"
+          done
+          echo "The bench build with updates on must compile too:"
+          idf.py -B build_ota -D SDKCONFIG=build_ota/sdkconfig \
+            -D SDKCONFIG_DEFAULTS="$node/sdkconfig.defaults;sdkconfig.recovery;/tmp/sdkconfig.ota" set-target esp32h2 build
+          grep -q '^CONFIG_TALOS_OTA_ENABLED=y' build_ota/sdkconfig
+          python3 ../tools/check_flash.py size recovery build_ota/talos_recovery.bin
       - name: Build the production security profile (compile only; unsigned, no key, burns nothing)
         shell: bash
         run: |
@@ -230,6 +238,7 @@ jobs:
           ls -l build_production/*.bin build_production/bootloader/bootloader.bin
           python3 ../tools/check_flash.py layout partitions.csv build_production/sdkconfig
           python3 ../tools/check_flash.py size app build_production/talos_node.bin
+          python3 ../tools/app_version.py --same-secure-version build_production/talos_node.bin ../esp_idf_recovery/build_production/talos_recovery.bin
           # Kconfig drops unknown or unmet options with a warning only: check each one took.
           cfg=build_production/sdkconfig
           for opt in CONFIG_SECURE_BOOT=y CONFIG_SECURE_BOOT_V2_ENABLED=y \

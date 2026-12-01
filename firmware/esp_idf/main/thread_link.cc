@@ -115,6 +115,13 @@ bool ThreadDatagram::attached() const {
          role == OT_DEVICE_ROLE_LEADER;
 }
 
+void ThreadDatagram::set_enabled(bool on) {
+  if (!started_) return;
+  esp_openthread_lock_acquire(portMAX_DELAY);
+  (void)otThreadSetEnabled(esp_openthread_get_instance(), on);
+  esp_openthread_lock_release();
+}
+
 void ThreadDatagram::set_profile(PowerProfile profile) {
   if (!started_) return;
   esp_openthread_lock_acquire(portMAX_DELAY);

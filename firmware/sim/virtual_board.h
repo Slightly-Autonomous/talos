@@ -16,6 +16,7 @@
 
 #include "firmware/portable/board_io.h"
 #include "firmware/portable/hal.h"
+#include "firmware/portable/recovery.h"
 #include "firmware/portable/runtime.h"
 #include "firmware/sim/boot_model.h"
 
@@ -452,11 +453,19 @@ class Flash final : public IFlash {
   // The bootloader and its records; Node::boot() resets through it.
   BootModel boot;
   bool has_image(std::uint8_t slot) const;
+  bool recovery_installed = false;
+  // Can't be loaded (bad hash) until it's erased and written again.
+  std::array<bool, 2> damaged{};
+  // The real bootloader checks a hash over the whole image, so one that is only
+  // partly written doesn't start. Set this to the size of a test's images.
+  std::optional<std::uint32_t> image_size;
   // What the images say they are (unset: can't be read).
   std::array<std::optional<std::uint32_t>, 2> versions;
   // This slot's image crashes (and so resets) before any of our code runs.
   std::optional<std::uint8_t> dies_at_start;
   std::uint32_t early_deaths = 0;
+  // The bootloader started it 10 times in a row: a real board would never get out.
+  bool stuck_restarting = false;
   // The proof area says it erases and writes, but nothing changes (a broken updater).
   bool proof_writes_do_nothing = false;
   std::uint32_t slot_capacity() const override {
@@ -469,6 +478,9 @@ class Flash final : public IFlash {
   std::uint8_t running_slot() const override { return boot.running().value_or(0xFF); }
   bool running_on_trial() const override { return boot.on_trial(); }
   bool select_slot(std::uint8_t slot) override { return boot.select(slot); }
+  bool anchor_recovery() override {
+    return running_slot() == kRecoverySlot && boot.anchor_running();
+  }
   std::optional<std::uint32_t> image_version(std::uint8_t slot) const override {
     return slot < versions.size() ? versions[slot] : std::nullopt;
   }
@@ -489,6 +501,8 @@ class Flash final : public IFlash {
 
  private:
   std::vector<std::uint8_t>* space(std::uint8_t slot);
+  // Bytes written since the slot's first block was erased (factory images: all).
+  std::array<std::uint32_t, 2> written_{UINT32_MAX, UINT32_MAX};
   std::array<std::vector<std::uint8_t>, 2> slots_;
   std::vector<std::uint8_t> proof_ = std::vector<std::uint8_t>(kProofMaxBytes, 0xFF);
 };
@@ -567,6 +581,9 @@ class Node {
   // expanders and every powered card kept running. `lines`: the wake lines
   // that fired (bit n = GPIO n); 0 = a timer wake.
   void wake_from_deep_sleep(std::uint32_t lines);
+  // The recovery program runs instead of the runtime: don't use runtime() then.
+  bool in_recovery() const { return recovery_.has_value(); }
+  Recovery& recovery() { return *recovery_; }
   // A panic or watchdog reset: the crash score survives it, RAM doesn't.
   void crash();
 
@@ -603,6 +620,16 @@ class Node {
   void cut_power_after(std::uint32_t changes) { power_switch.cut_after(changes); }
   Link link;
   Sleep sleep;
+  // The recovery program's radio, and how long it has been on in total.
+  struct RecoveryRadio final : IRadio {
+    explicit RecoveryRadio(const Link& l) : link(l) {}
+    void set_radio(bool value) override { on = value; }
+    bool attached() const override { return on && link.connected; }
+    const Link& link;
+    bool on = false;
+    TimeMs on_ms = 0;
+  };
+  RecoveryRadio recovery_radio{link};
   BoardSupport board;
 
  private:
@@ -620,6 +647,7 @@ class Node {
   std::optional<Sn002Board> sn002_;
   std::optional<BoardIo> board_io_;
   Platform platform_;
+  std::optional<Recovery> recovery_;
   std::optional<NodeRuntime> runtime_;
   std::uint32_t reboots_ = 0;
 };

@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -504,6 +505,113 @@ TEST(CoapIngress, TheProofNeedsNoCampaign) {
         only(f.hub->device_exchange(node, {status(200, 3, 7)}, 600, false).value()).empty());
     EXPECT_TRUE(only(f.hub->device_exchange(node, {status(201, 0, 7)}, 600, true).value()).empty());
   }
+}
+
+// A node in recovery watches nothing. It must never look healthy, or like an
+// ordinary update, and a fix that failed there isn't offered for ever.
+TEST(CoapIngress, RecoveryIsAFaultAndAFailedFixIsNotOfferedAgain) {
+  auto kp = generate_keypair();
+  ASSERT_TRUE(kp.ok());
+  sv::HubConfig extra;
+  auto* key = extra.add_firmware_signing_keys();
+  key->set_key_id("owner-2026");
+  key->set_public_key_hex(kp.value().public_key_hex);
+  Fixture f(extra);
+  const DeviceId node("node-12");
+  for (const char* version : {"2", "3"}) {
+    talos::v1::FirmwareRelease m;
+    m.set_board_id("sensor_node_v2");
+    m.set_board_revision("rev-a");
+    m.set_version(version);
+    const std::string image(1000, version[0]);
+    ASSERT_TRUE(sign_release(m, image, kp.value().seed_hex, "owner-2026"));
+    ASSERT_TRUE(f.hub->import_firmware(PrincipalId("owner"), m, image));
+  }
+  std::uint32_t seq = 0;
+  // What the hub answers to one status report, without its ACKs.
+  const auto report = [&](fw::OtaState state, std::uint32_t b) {
+    fw::DeviceEvent e;
+    e.boot_epoch = 1;
+    e.seq = ++seq;
+    e.kind = fw::EventKind::kOtaStatus;
+    e.a = static_cast<std::int32_t>(state);
+    e.b = b;
+    f.clock.advance(6'000);  // past the hub's limit on repeated offers
+    std::vector<fw::Downlink> out;
+    const auto reply = f.hub->device_exchange(node, {e}, 600, true);
+    EXPECT_TRUE(reply.ok());
+    for (const auto& d : reply.value()) {
+      if (!std::holds_alternative<fw::Ack>(d)) out.push_back(d);
+    }
+    return out;
+  };
+  const auto health = [&] {
+    const auto all = f.hub->device_health();
+    for (const auto& h : all.devices()) {
+      if (h.device_id() == "node-12") return h;
+    }
+    return talos::v1::Health();
+  };
+  const auto says_not_sensing = [&] {
+    const auto h = health();
+    return std::any_of(h.evidence().begin(), h.evidence().end(), [](const std::string& e) {
+      return e.find("NOT SENSING") != std::string::npos;
+    });
+  };
+  const auto start = [&](std::uint32_t version) {
+    api::CampaignRequest c;
+    c.set_device_id("node-12");
+    c.set_version(version);
+    return f.hub->start_campaign(PrincipalId("owner"), c).ok();
+  };
+  const auto offered = [](const std::vector<fw::Downlink>& items) -> std::uint32_t {
+    for (const auto& d : items) {
+      if (const auto* o = std::get_if<fw::OtaOffer>(&d)) return o->version;
+    }
+    return 0;
+  };
+  using S = fw::OtaState;
+
+  EXPECT_TRUE(report(S::kRecovery, 0).empty());
+  EXPECT_EQ(health().status(), talos::v1::HEALTH_STATUS_FAULTED);
+  EXPECT_TRUE(says_not_sensing());
+
+  ASSERT_TRUE(start(2));
+  EXPECT_EQ(offered(report(S::kRecovery, 0)), 2u);
+  EXPECT_FALSE(report(S::kDownloading, 0).empty());
+  EXPECT_EQ(health().status(), talos::v1::HEALTH_STATUS_FAULTED);  // not "update in progress"
+  EXPECT_TRUE(says_not_sensing());
+  EXPECT_TRUE(report(S::kRecovery, 1).empty());  // its trial failed
+  EXPECT_EQ(f.hub->campaign(node).value().state(), "rolled_back");
+  for (int i = 0; i < 5; ++i) EXPECT_TRUE(report(S::kRecovery, 1).empty());
+
+  // Another version is offered, although the last failure is still reported.
+  ASSERT_TRUE(start(3));
+  EXPECT_EQ(offered(report(S::kRecovery, 1)), 3u);
+  EXPECT_EQ(offered(report(S::kRecovery, 1)), 3u);  // the first offer was lost
+  EXPECT_FALSE(report(S::kDownloading, 0).empty());
+
+  // Recovery goes quiet for an hour at a time: offline, but still named.
+  f.clock.advance(24 * 3'600'000);
+  EXPECT_EQ(health().status(), talos::v1::HEALTH_STATUS_OFFLINE);
+  EXPECT_TRUE(says_not_sensing());
+
+  // An open lid must not hide it.
+  fw::DeviceEvent lid;
+  lid.boot_epoch = 1;
+  lid.seq = ++seq;
+  lid.kind = fw::EventKind::kTamper;
+  lid.flag = true;
+  ASSERT_TRUE(f.hub->device_exchange(node, {lid}, 600, true).ok());
+  EXPECT_EQ(health().status(), talos::v1::HEALTH_STATUS_FAULTED);
+  EXPECT_TRUE(says_not_sensing());
+
+  // Version 3 runs: its first report says so, and it's no longer in recovery.
+  (void)report(S::kPendingVerify, 3);
+  EXPECT_FALSE(says_not_sensing());
+  (void)report(S::kIdle, 3);
+  EXPECT_EQ(f.hub->campaign(node).value().state(), "done");
+  EXPECT_FALSE(says_not_sensing());
 }
 
 TEST(CoapIngress, OnlyARunningReceiveLoopIsHealthy) {

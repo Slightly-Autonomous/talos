@@ -33,6 +33,10 @@ struct DeviceTelemetry {
   std::map<std::uint8_t, SlotTelemetry> slots;
   std::optional<std::uint8_t> ota_state;  // fw::OtaState
   std::uint32_t ota_received = 0;
+  // It runs the recovery program: no sensor is watched. Stays set while recovery
+  // downloads, until an app reports again.
+  bool in_recovery = false;
+  std::uint32_t recovery_last_update = 0;  // fw::Recovery::LastUpdate
   std::uint32_t running_version = 0;
   std::uint32_t applied_config_revision = 0;
   // Enclosure tamper loop (fw::EventKind::kTamper): true = lid open or loop

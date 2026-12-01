@@ -414,6 +414,9 @@ bool Store::put(StoreKey key, const std::uint8_t* data, std::size_t n) {
 }
 
 bool Flash::has_image(std::uint8_t slot) const {
+  if (slot == kRecoverySlot) return recovery_installed;
+  if (slot <= 1 && damaged[slot]) return false;
+  if (slot <= 1 && image_size && written_[slot] < *image_size) return false;
   // A real image starts with a header; an erased one is all ones.
   return slot <= 1 && std::any_of(slots_[slot].begin(), slots_[slot].begin() + 16,
                                   [](std::uint8_t b) { return b != 0xFF; });
@@ -440,6 +443,10 @@ bool Flash::erase_block(std::uint8_t slot, std::uint32_t index) {
   if (!power()) return false;
   if (clock) clock->advance(erase_ms_per_block);
   if (slot == kProofSlot && proof_writes_do_nothing) return true;
+  if (slot <= 1 && index == 0) {
+    damaged[slot] = false;
+    written_[slot] = 0;
+  }
   const auto first = bytes->begin() + static_cast<std::ptrdiff_t>(index) * kBlock;
   std::fill(first, first + kBlock, 0xFF);
   return true;
@@ -452,6 +459,9 @@ bool Flash::write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* d
   if (!power()) return false;
   if (slot == kProofSlot && proof_writes_do_nothing) return true;
   std::copy(data, data + n, bytes->begin() + offset);
+  if (slot <= 1 && written_[slot] != UINT32_MAX) {
+    written_[slot] = std::max(written_[slot], offset + static_cast<std::uint32_t>(n));
+  }
   return true;
 }
 
@@ -756,6 +766,7 @@ void Node::remove(std::uint8_t slot) {
 
 void Node::boot() {
   runtime_.reset();
+  recovery_.reset();
   // Every reset, a deep-sleep wake included, goes through the bootloader.
   (void)flash.boot.reset();
   // Bounded: an approved image that dies here would loop for ever.
@@ -763,6 +774,14 @@ void Node::boot() {
        ++i) {
     ++flash.early_deaths;
     (void)flash.boot.reset();
+    flash.stuck_restarting = i == 9 && flash.boot.running() == flash.dies_at_start;
+  }
+  if (flash.running_slot() == IFlash::kRecoverySlot) {
+    recovery_.emplace(clock, store, flash, link, recovery_radio, sleep, &watchdog);
+    watchdog.last_feed_ms = clock.now_ms();
+    recovery_->boot();
+    sleep.info = WakeInfo{};
+    return;
   }
   // As main.cc does first.
   Ota ota(clock, store, flash, &watchdog);
@@ -796,6 +815,25 @@ void Node::wake_from_deep_sleep(std::uint32_t lines) {
 void Node::run_for(TimeMs ms) {
   const TimeMs end = clock.now_ms() + ms;
   while (clock.now_ms() < end) {
+    if (recovery_) {
+      // Nothing happens with the radio off, so skip to the next thing to do
+      // (tests run weeks of it).
+      const TimeMs wake = std::min(recovery_->next_wake_ms(), end);
+      const TimeMs ms_on = 1;
+      if (!recovery_radio.on && wake > clock.now_ms() + ms_on) {
+        clock.advance(wake - clock.now_ms());
+      } else {
+        clock.advance(ms_on);
+        if (recovery_radio.on) ++recovery_radio.on_ms;
+      }
+      if (clock.now_ms() >= recovery_->next_wake_ms() || recovery_radio.on) recovery_->step();
+      if (recovery_->reboot_requested()) {
+        ++reboots_;
+        sleep.info = WakeInfo{ResetCause::kSoftware, 0};
+        boot();
+      }
+      continue;
+    }
     clock.advance(1);
     for (auto& [slot, imu] : imus_) imu->tick();
 

@@ -47,6 +47,7 @@ class BootModel {
   // when no record names the running slot.
   bool on_trial() const;
   bool select(std::uint8_t slot);  // esp_ota_set_boot_partition
+  bool anchor_running();           // esp::Flash::anchor_recovery
   bool mark_valid();               // esp_ota_mark_app_valid_cancel_rollback
 
   // --- the world ---

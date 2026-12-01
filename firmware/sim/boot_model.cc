@@ -100,6 +100,13 @@ bool BootModel::select(std::uint8_t slot) {
   return rewrite(1 - *current, Record{seq, State::kNew});
 }
 
+bool BootModel::anchor_running() {
+  if (!running_) return false;
+  const auto current = active(false);
+  if (current && slot_of(records[*current]) == *running_) return mark_valid();
+  return select(*running_) && mark_valid();
+}
+
 bool BootModel::mark_valid() {
   const auto current = active(false);
   if (!current) return false;

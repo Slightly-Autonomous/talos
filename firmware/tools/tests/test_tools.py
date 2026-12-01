@@ -1,5 +1,8 @@
+import contextlib
+import io
 import pathlib
 import sys
+import tempfile
 import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
@@ -50,6 +53,23 @@ class Version(unittest.TestCase):
         for bad in (b"", b"\xff" * 96, bytes([0xE9]) + bytes(95)):
             with self.assertRaises(ValueError):
                 app_version.app_version(bad)
+
+    def test_the_recovery_image_must_have_the_apps_secure_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for i, secure in enumerate((1, 1, 2)):
+                image = bytearray(96)
+                image[0] = 0xE9
+                image[32:36] = (0xABCD5432).to_bytes(4, "little")
+                image[36:40] = secure.to_bytes(4, "little")
+                path = pathlib.Path(tmp) / f"{i}.bin"
+                path.write_bytes(image)
+                paths.append(str(path))
+            for recovery, code in ((1, 0), (2, 1)):
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(app_version.main(
+                        ["--same-secure-version", paths[0], paths[recovery]]), code)
 
 
 if __name__ == "__main__":

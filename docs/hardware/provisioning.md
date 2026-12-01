@@ -92,6 +92,12 @@ ESP-IDF v5.5 (the CI image is `espressif/idf:v5.5.6`). Paths are from `firmware/
    ```
    (Offsets from `partitions.csv`; check them against `build_production/flash_args`.)
 
+   **Also flash the recovery program, signed the same way, at `0x330000`** (`ota_2`, from
+   `firmware/esp_idf_recovery`). Updates can't install it, so a board set up without it has no
+   last resort (ADR 0021). It must have the same secure version as the app. Never bump
+   `CONFIG_BOOTLOADER_APP_SECURE_VERSION` before replacing it: the old one could then never start
+   again. Don't provision a production board until three app slots with anti-rollback have been tested.
+
 6. **First boot burns the eFuses. IRREVERSIBLE.** On reset the bootloader verifies its own
    signature, burns the public-key digest and `SECURE_BOOT_EN`, generates (or uses) the flash
    encryption key, encrypts the flash in place, burns the JTAG disables, `DIS_DOWNLOAD_MANUAL_ENCRYPT`,

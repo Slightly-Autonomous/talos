@@ -103,7 +103,14 @@ void DeviceRegistry::observe(const DeviceId& device, const fw::DeviceEvent& e, T
       break;
     case fw::EventKind::kOtaStatus:
       t.ota_state = static_cast<std::uint8_t>(e.a);
-      if (e.a == 1 || e.a == 6) {  // downloading, proving: b is the next byte wanted
+      if (e.a == 8) {  // the recovery program (fw::OtaState::kRecovery)
+        t.in_recovery = true;
+        t.recovery_last_update = e.b;
+        t.running_version = 0;
+        break;
+      }
+      if (e.a != 1) t.in_recovery = false;  // only an app reports the others
+      if (e.a == 1 || e.a == 6) {           // downloading, proving: b is the next byte wanted
         t.ota_received = e.b;
       } else {
         t.running_version = e.b;
@@ -249,6 +256,8 @@ std::string console_evidence(std::uint32_t n) {
              : std::to_string(n) + " USB console command(s) refused while closed (24 h)";
 }
 
+constexpr const char* kRecoveryNote = "running its recovery program: NOT SENSING";
+
 talos::v1::Health telemetry_findings(talos::v1::Health h, const DeviceTelemetry* t,
                                      bool primary_cells, bool built_in, Timestamp now) {
   // Console refusals are named whatever else the device reports, so a worse status
@@ -262,6 +271,15 @@ talos::v1::Health telemetry_findings(talos::v1::Health h, const DeviceTelemetry*
     return h;
   };
   if (!t) return status(talos::v1::HEALTH_STATUS_HEALTHY, "reporting", "");
+  // Before anything that could read as less: nothing at this node is watched.
+  if (t->in_recovery) {
+    const bool downloading = t->ota_state && *t->ota_state == 1;
+    return status(
+        talos::v1::HEALTH_STATUS_FAULTED,
+        downloading ? "recovery program is installing firmware: NOT SENSING" : kRecoveryNote,
+        "Its firmware could not run. Install a working version (it can take an hour to "
+        "start), and treat everything this device watches as unprotected until then");
+  }
   if (t->ota_state &&
       (*t->ota_state == 1 || *t->ota_state == 2 || *t->ota_state == 3 || *t->ota_state == 6)) {
     return status(talos::v1::HEALTH_STATUS_MAINTENANCE, "firmware update in progress",
@@ -355,11 +373,23 @@ talos::v1::Health project_health(const DeviceId& device, const DeviceTelemetry* 
   }
   const bool stale = (now - *seen) > offline_after || (!t && health_freshness != Freshness::kFresh);
   if (stale) {
-    // Offline wins, but an enclosure last reported open is still named.
+    // Offline wins, but an enclosure last reported open is still named. So is
+    // recovery, which goes quiet for an hour at a time to save the battery.
     if (lid_open) h.add_evidence("enclosure last reported open");
+    if (t && t->in_recovery) {
+      return status(talos::v1::HEALTH_STATUS_OFFLINE,
+                    std::string(kRecoveryNote) + "; no report for " +
+                        std::to_string((now - *seen).count / 1000) + " s",
+                    "Recovery reports about once an hour. Install a working firmware version; if "
+                    "it stays quiet for over 2 hours, check power and radio coverage");
+    }
     return status(talos::v1::HEALTH_STATUS_OFFLINE,
                   "no report for " + std::to_string((now - *seen).count / 1000) + " s",
                   "Check power, battery and radio coverage");
+  }
+  // Whatever else is wrong below, it must not hide this.
+  if (t && t->in_recovery && (anomaly || lid_open || maintenance_until)) {
+    h.add_evidence(kRecoveryNote);
   }
   if (anomaly && anomaly->last && now - *anomaly->last <= offline_after) {
     if (lid_open) h.add_evidence("enclosure open");
