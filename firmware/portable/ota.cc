@@ -22,6 +22,7 @@ BootDecision Ota::boot() {
   }
   saved_received_ = rec_.received;
   last_progress_ms_ = clock_.now_ms();
+  proof_ = Proof{};
   const std::uint8_t running = flash_.running_slot();
   const bool on_trial = flash_.running_on_trial();
   BootDecision d;
@@ -106,19 +107,20 @@ bool Ota::activate() {
   return false;
 }
 
-bool Ota::erase_target(std::uint32_t size) {
+bool Ota::erase_for(std::uint8_t slot, std::uint32_t size) {
   const std::uint32_t block = flash_.block_size();
   if (block == 0) return false;
   const std::uint32_t blocks = (size + block - 1) / block;
   for (std::uint32_t i = 0; i < blocks; ++i) {
     feed();  // a 64 KiB NOR block erase can take seconds at worst
-    if (!flash_.erase_block(rec_.target_slot, i)) return false;
+    if (!flash_.erase_block(slot, i)) return false;
   }
   feed();
   return true;
 }
 
 bool Ota::offer(const OtaOffer& offer, bool power_ok) {
+  if (offer.version == kOtaProofVersion) return proof_offer(offer);
   if (!power_ok) return false;
   if (rec_.state == OtaState::kReadyToBoot || rec_.state == OtaState::kPendingVerify) {
     return false;  // busy until the trial boot resolves
@@ -140,7 +142,7 @@ bool Ota::offer(const OtaOffer& offer, bool power_ok) {
   }
   // The slot that isn't running, whatever the record says.
   rec_.target_slot = static_cast<std::uint8_t>(flash_.running_slot() ^ 1u);
-  if (!erase_target(offer.size)) return false;
+  if (!erase_for(rec_.target_slot, offer.size)) return false;
   rec_.state = OtaState::kDownloading;
   rec_.target_version = offer.version;
   rec_.size = offer.size;
@@ -151,24 +153,59 @@ bool Ota::offer(const OtaOffer& offer, bool power_ok) {
   return save();
 }
 
-bool Ota::verify_digest() {
+bool Ota::digest_matches(std::uint8_t slot, std::uint32_t size,
+                         const std::array<std::uint8_t, 32>& sha256) {
   Sha256 h;
   std::uint8_t buf[256];
-  for (std::uint32_t off = 0; off < rec_.size;) {
-    const std::uint32_t n = (rec_.size - off) < sizeof buf ? (rec_.size - off) : sizeof buf;
-    if (!flash_.read(rec_.target_slot, off, buf, n)) return false;
+  for (std::uint32_t off = 0; off < size;) {
+    const std::uint32_t n = (size - off) < sizeof buf ? (size - off) : sizeof buf;
+    if (!flash_.read(slot, off, buf, n)) return false;
     h.update(buf, n);
     off += n;
     if (off % kFeedEveryBytes < n) feed();  // 1 MB of software SHA-256 takes a while
   }
-  if (h.finish() != rec_.sha256) return false;
+  return h.finish() == sha256;
+}
+
+bool Ota::verify_digest() {
+  if (!digest_matches(rec_.target_slot, rec_.size, rec_.sha256)) return false;
   // Built as a different version than the hub offered: the record would be
   // wrong about what runs. Refused before it ever starts.
   const auto built = flash_.image_version(rec_.target_slot);
   return !built || *built == rec_.target_version;
 }
 
+bool Ota::proof_offer(const OtaOffer& offer) {
+  if (rec_.state != OtaState::kPendingVerify) return false;
+  if (proof_.passed) return true;
+  if (proof_.size == offer.size && proof_.sha256 == offer.sha256) return true;  // carry on
+  // At least two erase blocks: the proof must cross from one to the next.
+  if (offer.size > IFlash::kProofMaxBytes || offer.size <= flash_.block_size()) return false;
+  proof_ = Proof{};
+  if (!erase_for(IFlash::kProofSlot, offer.size)) return false;
+  proof_.size = offer.size;
+  proof_.sha256 = offer.sha256;
+  return true;
+}
+
+bool Ota::proof_chunk(const OtaChunk& c) {
+  if (!proving() || c.offset != proof_.received || c.length == 0 || c.length > kOtaChunkMax ||
+      c.length > proof_.size - proof_.received) {
+    return false;
+  }
+  if (!flash_.write(IFlash::kProofSlot, c.offset, c.data.data(), c.length)) return false;
+  proof_.received += c.length;
+  if (proof_.received < proof_.size) return true;
+  if (digest_matches(IFlash::kProofSlot, proof_.size, proof_.sha256)) {
+    proof_.passed = true;
+  } else {
+    proof_ = Proof{};  // the hub offers it again, until the trial's deadline
+  }
+  return proof_.passed;
+}
+
 bool Ota::chunk(const OtaChunk& c) {
+  if (rec_.state == OtaState::kPendingVerify) return proof_chunk(c);
   if (rec_.state != OtaState::kDownloading || c.offset != rec_.received || c.length == 0 ||
       c.length > kOtaChunkMax || rec_.received + c.length > rec_.size) {
     return false;
@@ -185,7 +222,7 @@ bool Ota::chunk(const OtaChunk& c) {
 }
 
 bool Ota::confirm() {
-  if (rec_.state != OtaState::kPendingVerify) return false;
+  if (rec_.state != OtaState::kPendingVerify || !proof_.passed) return false;
   // Bootloader first: if it can't be told, stay pending (retried on the next
   // health check) rather than record an image the bootloader will roll back.
   if (!flash_.mark_running_valid()) return false;

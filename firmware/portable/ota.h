@@ -5,9 +5,15 @@
 //
 //   idle --offer--> downloading --all bytes + digest ok--> ready_to_boot
 //   ready_to_boot --reboot--> pending_verify (running new slot)
-//   pending_verify --health confirmed--> idle (new slot is active)
+//   pending_verify --proof passed, health confirmed--> idle (new slot is active)
 //   pending_verify --reboot before confirm--> rolled_back (old slot)
 //   downloading --digest or version mismatch--> failed
+//
+// The proof (ADR 0021 stage 1d): an image that can't install another update
+// must never become permanent, or nothing could be fixed over the air. On trial
+// it downloads a small file from the hub through the same offer, erase, write
+// and digest code as an update, into space of its own. The old image stays
+// untouched, ready for the rollback.
 //
 // The record can be behind the bootloader: power can go between the two. So
 // boot() starts from the slot that is REALLY running, and corrects the record
@@ -36,6 +42,7 @@ enum class OtaState : std::uint8_t {
   kPendingVerify = 3,
   kFailed = 4,
   kRolledBack = 5,
+  kProving = 6,  // only reported, never stored: on trial, downloading its proof
 };
 
 struct OtaRecord {
@@ -72,14 +79,15 @@ class Ota {
 
   // Loads the record and makes it agree with the slot that is running.
   BootDecision boot();
-  // Returns false (and changes nothing) if not acceptable right now.
+  // Returns false (and changes nothing) if not acceptable right now. On trial
+  // only the proof is, whatever the battery: without it the trial is lost.
   bool offer(const OtaOffer& offer, bool power_ok);
   // Accepts only the next expected offset; resumable after reset.
   bool chunk(const OtaChunk& chunk);
   // Hands the verified image to the bootloader. Call right before rebooting;
   // false: don't reboot, the state says why (kFailed).
   bool activate();
-  // The new image proved healthy (e.g. it reached the hub): make it active.
+  // The new image proved healthy: make it active. Refused before its proof.
   bool confirm();
   // Download progress is persisted at most every kSaveEveryBytes (NVS wear: a
   // record per 128 B chunk is ~12k writes per 1.5 MB image). A reset resumes
@@ -92,16 +100,23 @@ class Ota {
   static constexpr std::uint32_t kFeedEveryBytes = 4096;
 
   const OtaRecord& record() const { return rec_; }
+  bool proving() const { return proof_.size != 0 && !proof_.passed; }
+  bool proven() const { return proof_.passed; }
+  std::uint32_t proof_received() const { return proof_.received; }
   bool reboot_wanted() const { return rec_.state == OtaState::kReadyToBoot; }
   std::uint32_t running_version() const { return running_version_; }
 
  private:
   bool save();
   bool verify_digest();
+  bool digest_matches(std::uint8_t slot, std::uint32_t size,
+                      const std::array<std::uint8_t, 32>& sha256);
+  bool proof_offer(const OtaOffer& offer);
+  bool proof_chunk(const OtaChunk& chunk);
   void adopt_running(std::uint8_t running);
   void trial_failed();
-  // Erases the blocks an image of `size` bytes needs, feeding the watchdog per block.
-  bool erase_target(std::uint32_t size);
+  // Erases the blocks `size` bytes need, feeding the watchdog per block.
+  bool erase_for(std::uint8_t slot, std::uint32_t size);
   void feed() {
     if (watchdog_) watchdog_->feed();
   }
@@ -113,7 +128,15 @@ class Ota {
   OtaRecord rec_;
   std::uint32_t running_version_ = 1;
   std::uint32_t saved_received_ = 0;  // rec_.received as last persisted
-  TimeMs last_progress_ms_ = 0;       // uptime of the last offer or chunk
+  // In RAM only: a reset ends the trial, and the proof with it.
+  struct Proof {
+    std::uint32_t size = 0;  // 0: none offered yet
+    std::uint32_t received = 0;
+    std::array<std::uint8_t, 32> sha256{};
+    bool passed = false;
+  };
+  Proof proof_;
+  TimeMs last_progress_ms_ = 0;  // uptime of the last offer or chunk
 };
 
 }  // namespace talos::fw

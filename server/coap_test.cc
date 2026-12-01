@@ -16,6 +16,7 @@
 #include "codec/yaml_loader.h"
 #include "core/testing/flaky_journal.h"
 #include "firmware/portable/coap_link.h"
+#include "firmware/portable/ota_proof.h"
 #include "firmware/portable/serial_link.h"
 #include "firmware/portable/wire.h"
 #include "firmware/sim/udp_datagram.h"
@@ -446,6 +447,63 @@ TEST(CoapIngress, StorageFailureIsNotAckedOrCachedAndRetryAlarms) {
     EXPECT_EQ(f.hub->take_commands(DeviceId("patio_speaker")).commands_size(), 1);
   }
   EXPECT_GE(failures, 4);
+}
+
+// The hub restarted during a trial and forgot its campaign. It must still serve
+// the proof, the same file as before, or the node would undo a good update.
+TEST(CoapIngress, TheProofNeedsNoCampaign) {
+  const DeviceId node("node-12");
+  const auto status = [](std::uint32_t seq, std::int32_t state, std::uint32_t b) {
+    fw::DeviceEvent e;
+    e.boot_epoch = 1;
+    e.seq = seq;
+    e.kind = fw::EventKind::kOtaStatus;
+    e.a = state;
+    e.b = b;
+    return e;
+  };
+  const auto only = [](const std::vector<fw::Downlink>& items) {
+    std::vector<fw::Downlink> out;
+    for (const auto& d : items) {
+      if (!std::holds_alternative<fw::Ack>(d)) out.push_back(d);
+    }
+    return out;
+  };
+  const fw::ProofFile want("node-12", 7);
+  for (int hub_start = 0; hub_start < 2; ++hub_start) {
+    SCOPED_TRACE(hub_start);
+    Fixture f;
+    ASSERT_FALSE(f.hub->campaign(node).ok());
+    auto r = f.hub->device_exchange(node, {status(1, 3, 7)}, 600, true);
+    ASSERT_TRUE(r.ok());
+    auto items = only(r.value());
+    ASSERT_EQ(items.size(), 1u);
+    const auto* offer = std::get_if<fw::OtaOffer>(&items[0]);
+    ASSERT_NE(offer, nullptr);
+    EXPECT_EQ(offer->version, fw::kOtaProofVersion);
+    EXPECT_EQ(offer->sha256, want.offer().sha256);
+
+    std::uint32_t next = 0;
+    for (std::uint32_t seq = 2; next < fw::ProofFile::kSize; ++seq) {
+      ASSERT_LT(seq, 100u);
+      r = f.hub->device_exchange(node, {status(seq, 6, next)}, 600, true);
+      ASSERT_TRUE(r.ok());
+      items = only(r.value());
+      ASSERT_FALSE(items.empty());
+      for (const auto& d : items) {
+        const auto* c = std::get_if<fw::OtaChunk>(&d);
+        ASSERT_NE(c, nullptr);
+        EXPECT_EQ(c->offset, next);
+        EXPECT_EQ(c->data, want.chunk(next).data);
+        next += c->length;
+      }
+    }
+    EXPECT_EQ(next, fw::ProofFile::kSize);
+    // Approved (idle) or replayed: nothing is sent.
+    EXPECT_TRUE(
+        only(f.hub->device_exchange(node, {status(200, 3, 7)}, 600, false).value()).empty());
+    EXPECT_TRUE(only(f.hub->device_exchange(node, {status(201, 0, 7)}, 600, true).value()).empty());
+  }
 }
 
 TEST(CoapIngress, OnlyARunningReceiveLoopIsHealthy) {

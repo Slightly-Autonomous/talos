@@ -5,6 +5,7 @@
 #include "codec/codec.h"
 #include "core/engine/preview.h"
 #include "firmware/bridge/hub_bridge.h"
+#include "firmware/portable/ota_proof.h"
 #include "server/build_info.h"
 #include "server/release_signing.h"
 
@@ -742,6 +743,23 @@ Result<std::vector<fw::Downlink>> HubService::device_exchange(
     out.push_back(it->second);
   }
 
+  // A node on trial must download its proof before the update is permanent.
+  // This needs no campaign: the hub may have restarted and forgotten it, and
+  // without the proof the node would undo a good update.
+  if (t && (t->ota_state == 3 || t->ota_state == 6)) {
+    const fw::ProofFile proof(device.str(), t->running_version);
+    if (t->ota_state == 3) {
+      if (fits(kOfferBytes)) out.push_back(proof.offer());
+    } else {
+      for (std::uint32_t off = t->ota_received; off < fw::ProofFile::kSize;) {
+        const fw::OtaChunk ch = proof.chunk(off);
+        if (!fits(kChunkHeader + ch.length)) break;
+        out.push_back(ch);
+        off += ch.length;
+      }
+    }
+  }
+
   auto camp = campaigns_.find(device);
   if (camp == campaigns_.end() || !firmware_ || !t) return out;
   Campaign& c = camp->second;
@@ -753,7 +771,7 @@ Result<std::vector<fw::Downlink>> HubService::device_exchange(
     c.state = "rolled_back";
   } else if (ota == 4) {
     c.state = "failed";
-  } else if (ota == 3) {
+  } else if (ota == 3 || ota == 6) {
     c.state = "pending_verify";
   } else if (auto rel = firmware_->get(c.board_id, c.board_revision, c.version)) {
     // Re-check what start_campaign checked: the pinned release must still be

@@ -415,9 +415,16 @@ const esp_partition_t* app_slot(std::uint8_t slot) {
       static_cast<esp_partition_subtype_t>(ESP_PARTITION_SUBTYPE_APP_OTA_MIN + slot), nullptr);
 }
 
-// A slot that may be changed: never the running one.
-const esp_partition_t* idle_slot(std::uint8_t slot) {
-  const esp_partition_t* p = app_slot(slot);
+// Also the space for an update's proof (partitions.csv: ota_proof).
+const esp_partition_t* space(std::uint8_t slot) {
+  if (slot != IFlash::kProofSlot) return app_slot(slot);
+  return esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                  static_cast<esp_partition_subtype_t>(0x40), "ota_proof");
+}
+
+// What may be changed: never the running slot.
+const esp_partition_t* writable(std::uint8_t slot) {
+  const esp_partition_t* p = space(slot);
   const esp_partition_t* running = esp_ota_get_running_partition();
   return p && running && p->address != running->address ? p : nullptr;
 }
@@ -440,19 +447,19 @@ std::uint32_t Flash::slot_capacity() const {
 }
 
 bool Flash::erase_block(std::uint8_t slot, std::uint32_t index) {
-  const esp_partition_t* p = idle_slot(slot);
+  const esp_partition_t* p = writable(slot);
   return p && index < p->size / kSector &&
          esp_partition_erase_range(p, index * kSector, kSector) == ESP_OK;
 }
 
 bool Flash::erase(std::uint8_t slot) {
-  const esp_partition_t* p = idle_slot(slot);
+  const esp_partition_t* p = writable(slot);
   return p && esp_partition_erase_range(p, 0, p->size) == ESP_OK;
 }
 
 bool Flash::write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
                   std::size_t n) {
-  const esp_partition_t* p = idle_slot(slot);
+  const esp_partition_t* p = writable(slot);
   if (!fits(p, offset, n)) return false;
   // Flash encryption works on 16-byte blocks. Chunks are whole blocks, except
   // possibly an image's last one: its end is padded with erased bytes.
@@ -469,7 +476,7 @@ bool Flash::write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* d
 }
 
 bool Flash::read(std::uint8_t slot, std::uint32_t offset, std::uint8_t* out, std::size_t n) {
-  const esp_partition_t* p = app_slot(slot);
+  const esp_partition_t* p = space(slot);
   return fits(p, offset, n) && esp_partition_read(p, offset, out, n) == ESP_OK;
 }
 
@@ -489,7 +496,7 @@ bool Flash::running_on_trial() const {
 
 // Checks the whole image first (hash, signature, secure version).
 bool Flash::select_slot(std::uint8_t slot) {
-  const esp_partition_t* p = idle_slot(slot);
+  const esp_partition_t* p = slot <= 1 ? writable(slot) : nullptr;
   return p && esp_ota_set_boot_partition(p) == ESP_OK;
 }
 

@@ -1103,7 +1103,15 @@ void send_chunks(Node& n, const std::vector<std::uint8_t>& img, std::uint32_t fr
   }
 }
 
-TEST(Ota, HappyPathTrialBootThenConfirmOnHubContact) {
+// The hub hears the node and serves its proof (Node::drain_and_ack).
+void exchange_with_hub(Node& n, int rounds = 60) {
+  for (int i = 0; i < rounds; ++i) {
+    (void)n.drain_and_ack();
+    n.run_for(20);
+  }
+}
+
+TEST(Ota, HappyPathTrialBootThenConfirmOnHubContactAndProof) {
   Node n(default_board());
   n.boot();
   auto img = image(4000, 7);
@@ -1115,8 +1123,12 @@ TEST(Ota, HappyPathTrialBootThenConfirmOnHubContact) {
   EXPECT_EQ(n.reboots(), 1u);  // reboot into the new slot
   EXPECT_EQ(n.runtime().ota().state, OtaState::kPendingVerify);
   EXPECT_EQ(n.runtime().running_version(), 2u);
-  n.drain_and_ack();  // the hub hears from the new image
-  n.run_for(5);
+  n.serve_proof = false;
+  exchange_with_hub(n);  // the hub hears from the new image: not enough
+  EXPECT_EQ(n.runtime().ota().state, OtaState::kPendingVerify);
+  n.serve_proof = true;
+  n.run_for(60'000);  // it asks again
+  exchange_with_hub(n);
   EXPECT_EQ(n.runtime().ota().state, OtaState::kIdle);
   EXPECT_EQ(n.runtime().ota().active_slot, 1);
   EXPECT_EQ(n.runtime().ota().active_version, 2u);
@@ -1221,17 +1233,19 @@ TEST(Ota, TrialImageIsMarkedValidOnlyAfterTheHealthCheck) {
   trial(ok);
   ok.run_for(20);
   EXPECT_EQ(ok.flash.valid_marks, 0u);  // booted is not healthy yet
-  ok.drain_and_ack();
-  ok.run_for(5);
+  exchange_with_hub(ok);
   EXPECT_EQ(ok.runtime().ota().state, OtaState::kIdle);
   EXPECT_EQ(ok.flash.valid_marks, 1u);
 
   Node no_bootloader(tl_sn_001_board());
   trial(no_bootloader);
   no_bootloader.flash.fail_mark_valid = true;  // bootloader can't be told: stay pending
-  no_bootloader.drain_and_ack();
-  no_bootloader.run_for(5);
+  exchange_with_hub(no_bootloader);
   EXPECT_EQ(no_bootloader.runtime().ota().state, OtaState::kPendingVerify);
+  no_bootloader.flash.fail_mark_valid = false;  // and tried again at the next ACK
+  no_bootloader.run_for(70'000);
+  exchange_with_hub(no_bootloader);
+  EXPECT_EQ(no_bootloader.runtime().ota().state, OtaState::kIdle);
 }
 
 TEST(Ota, BoardNotInItsSafeStateNeverConfirmsATrialImage) {
@@ -1245,8 +1259,7 @@ TEST(Ota, BoardNotInItsSafeStateNeverConfirmsATrialImage) {
   n.run_for(5);
   ASSERT_EQ(n.runtime().ota().state, OtaState::kPendingVerify);
   ASSERT_FALSE(n.runtime().board_ok());
-  n.drain_and_ack();  // reaching the hub alone is not enough
-  n.run_for(5);
+  exchange_with_hub(n);  // reaching the hub and passing the proof are not enough
   EXPECT_EQ(n.runtime().ota().state, OtaState::kPendingVerify);  // the next reboot rolls back
   EXPECT_EQ(n.flash.valid_marks, 0u);
 }

@@ -457,6 +457,8 @@ class Flash final : public IFlash {
   // This slot's image crashes (and so resets) before any of our code runs.
   std::optional<std::uint8_t> dies_at_start;
   std::uint32_t early_deaths = 0;
+  // The proof area says it erases and writes, but nothing changes (a broken updater).
+  bool proof_writes_do_nothing = false;
   std::uint32_t slot_capacity() const override {
     return static_cast<std::uint32_t>(slots_[0].size());
   }
@@ -486,7 +488,9 @@ class Flash final : public IFlash {
   TimeMs erase_ms_per_block = 0;
 
  private:
+  std::vector<std::uint8_t>* space(std::uint8_t slot);
   std::array<std::vector<std::uint8_t>, 2> slots_;
+  std::vector<std::uint8_t> proof_ = std::vector<std::uint8_t>(kProofMaxBytes, 0xFF);
 };
 
 // Deep-sleep wake info and LP RAM. Node::wake_from_deep_sleep() sets `info`;
@@ -566,7 +570,10 @@ class Node {
   // or a wake line changed; handles requested reboots.
   void run_for(TimeMs ms);
   // Hub stand-in: returns unique events from link.uplink (deduplicated by
-  // boot_epoch/seq) and ACKs every received copy.
+  // boot_epoch/seq) and ACKs every received copy. Like the hub, it answers an
+  // update on trial with its proof, unless `serve_proof` is off.
+  bool serve_proof = true;
+  std::uint32_t proof_version = 0;  // the version on trial, from its last report
   std::vector<DeviceEvent> drain_and_ack();
 
   NodeRuntime& runtime() { return *runtime_; }

@@ -63,6 +63,9 @@ class BootModel {
     return r.seq != UINT32_MAX && r.seq != 0 && r.state != State::kInvalid &&
            r.state != State::kAborted;
   }
+  static std::uint8_t slot_of(const Record& r) {
+    return static_cast<std::uint8_t>((r.seq - 1) % kSlots);
+  }
   bool secure_ok(std::uint8_t slot) const {
     return !anti_rollback || secure_version[slot] >= efuse;
   }

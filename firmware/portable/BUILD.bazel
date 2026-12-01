@@ -35,6 +35,7 @@ cc_library(
         "indicators.h",
         "modules.h",
         "ota.h",
+        "ota_proof.h",
         "runtime.h",
         "serial_link.h",
         "sleep_policy.h",

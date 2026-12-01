@@ -154,6 +154,10 @@ class IFlash {
     return index == 0 && erase(slot);
   }
   virtual std::uint32_t slot_capacity() const = 0;
+  // Besides the two app slots, erase_block(), write() and read() take this one:
+  // the space reserved for an update's proof, at least kProofMaxBytes.
+  static constexpr std::uint8_t kProofSlot = 0xFE;
+  static constexpr std::uint32_t kProofMaxBytes = 32 * 1024;
   // None of these may touch the slot that is running.
   virtual bool erase(std::uint8_t slot) = 0;
   virtual bool write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,

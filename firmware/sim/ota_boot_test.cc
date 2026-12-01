@@ -7,6 +7,7 @@
 
 #include "common/sha256/sha256.h"
 #include "firmware/portable/ota.h"
+#include "firmware/portable/ota_proof.h"
 #include "firmware/sim/boot_model.h"
 #include "firmware/sim/virtual_board.h"
 
@@ -142,7 +143,7 @@ std::optional<std::uint32_t> version_in(Node& n, std::uint8_t slot) {
 
 // The hub's side of one update: offers, sends what the node asks for, and ACKs
 // (unless `hub_hears` is false once the trial starts).
-void update(Node& n, std::uint32_t version, bool hub_hears = true, int rounds = 60) {
+void update(Node& n, std::uint32_t version, bool hub_hears = true, int rounds = 120) {
   const auto img = image(version);
   for (int i = 0; i < rounds && !n.power_switch.off(); ++i) {
     const OtaRecord r = n.runtime().ota();
@@ -154,7 +155,7 @@ void update(Node& n, std::uint32_t version, bool hub_hears = true, int rounds = 
           static_cast<std::uint16_t>(std::min<std::size_t>(kOtaChunkMax, img.size() - r.received));
       std::copy_n(img.begin() + r.received, c.length, c.data.begin());
       n.link.downlink.push_back(c);
-    } else if (!n.runtime().on_trial()) {
+    } else if (r.state != OtaState::kReadyToBoot && !n.runtime().on_trial()) {
       n.link.downlink.push_back(offer_for(img, version));
     }
     n.run_for(20);
@@ -336,6 +337,96 @@ TEST(OtaBoot, ATrialStaysAwakeAndGoesBackAtItsDeadline) {
   EXPECT_EQ(n.runtime().ota().state, OtaState::kRolledBack);
   EXPECT_EQ(n.runtime().running_version(), 1u);
   EXPECT_FALSE(n.flash.has_image(1));
+}
+
+// The whole point of stage 1d: a version that works in every other way, but
+// couldn't install the next one, must never become permanent.
+TEST(OtaBoot, AVersionThatCannotInstallAnotherNeverBecomesPermanent) {
+  struct Case {
+    const char* what;
+    void (*break_it)(Node&);
+  };
+  for (const Case& c : {Case{"its flash writes do nothing",
+                             [](Node& n) { n.flash.proof_writes_do_nothing = true; }},
+                        Case{"it never gets the file", [](Node& n) { n.serve_proof = false; }}}) {
+    SCOPED_TRACE(c.what);
+    Node n(default_board());
+    n.boot();
+    update(n, 2);  // leaves an earlier proof's file in flash
+    ASSERT_EQ(n.runtime().running_version(), 2u);
+    c.break_it(n);
+    update(n, 3);
+    ASSERT_TRUE(n.runtime().on_trial());  // however often the hub answers
+    EXPECT_TRUE(n.runtime().board_ok());
+    const auto marks = n.flash.valid_marks;
+    for (TimeMs t = 0; t <= NodeRuntime::kTrialMs && n.runtime().on_trial(); t += 1000) {
+      n.run_for(1000);
+      (void)n.drain_and_ack();
+    }
+    EXPECT_EQ(n.flash.valid_marks, marks);
+    EXPECT_EQ(n.runtime().ota().state, OtaState::kRolledBack);
+    EXPECT_EQ(n.runtime().running_version(), 2u);
+    n.flash.proof_writes_do_nothing = false;
+    n.serve_proof = true;
+    update(n, 4);  // the fix
+    EXPECT_EQ(n.runtime().ota().active_version, 4u);
+  }
+}
+
+TEST(OtaBoot, TheProofSurvivesLostReplies) {
+  Node n(default_board());
+  n.boot();
+  update(n, 2, /*hub_hears=*/false, 20);
+  ASSERT_TRUE(n.runtime().on_trial());
+  n.serve_proof = false;  // the answer to its first report is lost
+  (void)n.drain_and_ack();
+  n.run_for(50);
+  (void)n.drain_and_ack();
+  n.serve_proof = true;
+  for (int i = 0; i < 400 && n.runtime().on_trial(); ++i) {
+    n.run_for(500);
+    n.serve_proof = i % 3 != 0;  // and so is every third one
+    (void)n.drain_and_ack();
+  }
+  EXPECT_EQ(n.runtime().ota().state, OtaState::kIdle);
+  EXPECT_EQ(n.runtime().running_version(), 2u);
+}
+
+TEST(OtaBoot, TheProofOnlyRunsOnTrialAndNeverTouchesAnAppSlot) {
+  Node n(default_board());
+  n.boot();
+  const ProofFile proof("sim", 2);
+  Ota idle(n.clock, n.store, n.flash);
+  idle.boot();
+  EXPECT_FALSE(idle.offer(proof.offer(), true));  // not on trial
+  EXPECT_EQ(idle.record().state, OtaState::kIdle);
+
+  update(n, 2, /*hub_hears=*/false, 20);
+  ASSERT_TRUE(n.runtime().on_trial());
+  Ota ota(n.clock, n.store, n.flash);
+  ota.boot();
+  EXPECT_FALSE(ota.confirm());
+  OtaOffer bad = proof.offer();
+  bad.size = IFlash::kProofMaxBytes + 1;
+  EXPECT_FALSE(ota.offer(bad, true));
+  bad.size = n.flash.block_size();  // would not cross an erase block
+  EXPECT_FALSE(ota.offer(bad, true));
+  EXPECT_FALSE(ota.chunk(proof.chunk(0)));                    // nothing accepted yet
+  ASSERT_TRUE(ota.offer(proof.offer(), /*power_ok=*/false));  // a low battery doesn't block it
+  EXPECT_FALSE(ota.chunk(proof.chunk(kOtaChunkMax)));         // out of order
+  for (std::uint32_t off = 0; off < ProofFile::kSize; off += kOtaChunkMax) {
+    EXPECT_FALSE(ota.proven());
+    EXPECT_FALSE(ota.confirm());
+    ASSERT_TRUE(ota.chunk(proof.chunk(off)));
+    ASSERT_TRUE(ota.offer(proof.offer(), true));  // offered again: carries on
+  }
+  EXPECT_TRUE(ota.proven());
+  EXPECT_EQ(version_in(n, 0), 1u);  // the old image is still whole
+  EXPECT_EQ(version_in(n, 1), 2u);
+  EXPECT_TRUE(ota.confirm());
+  // The file is different for each device and version.
+  EXPECT_NE(proof.offer().sha256, ProofFile("sim", 3).offer().sha256);
+  EXPECT_NE(proof.offer().sha256, ProofFile("other", 2).offer().sha256);
 }
 
 }  // namespace

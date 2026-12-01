@@ -103,7 +103,7 @@ void DeviceRegistry::observe(const DeviceId& device, const fw::DeviceEvent& e, T
       break;
     case fw::EventKind::kOtaStatus:
       t.ota_state = static_cast<std::uint8_t>(e.a);
-      if (e.a == 1) {  // downloading: b is the next byte wanted
+      if (e.a == 1 || e.a == 6) {  // downloading, proving: b is the next byte wanted
         t.ota_received = e.b;
       } else {
         t.running_version = e.b;
@@ -262,7 +262,8 @@ talos::v1::Health telemetry_findings(talos::v1::Health h, const DeviceTelemetry*
     return h;
   };
   if (!t) return status(talos::v1::HEALTH_STATUS_HEALTHY, "reporting", "");
-  if (t->ota_state && (*t->ota_state == 1 || *t->ota_state == 2 || *t->ota_state == 3)) {
+  if (t->ota_state &&
+      (*t->ota_state == 1 || *t->ota_state == 2 || *t->ota_state == 3 || *t->ota_state == 6)) {
     return status(talos::v1::HEALTH_STATUS_MAINTENANCE, "firmware update in progress",
                   "Leave the device powered until the update finishes");
   }

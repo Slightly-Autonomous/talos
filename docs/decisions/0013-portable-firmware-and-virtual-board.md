@@ -37,7 +37,7 @@
 - **Slot quarantine:** two consecutive resets during a slot's power-on window (one could be a power cut) quarantine it. It is retried after 1 h of uptime, doubling per strike up to 24 h, and a successful power-up clears it. A remote clear needs a new downlink item and is not done; `ConfigUpdate` has no spare field.
 - **Boot epoch:** the save is checked and retried, nothing is transmitted until it is persisted, and an exhausted epoch fails loudly. NVS is erased only on `NO_FREE_PAGES` or `NEW_VERSION_FOUND`.
 - **Shared SPI pins** are parked at boot: GPIO4/5 driven low, no pull; MISO pulled down. Deep sleep still needs board pull-downs (HD-027; fitted in amendment (c)).
-- **OTA trial images** are marked valid (`esp_ota_mark_app_valid_cancel_rollback`) only after a hub ACK *and* with the board's safe state reached. A node whose charger never answers rolls the update back.
+- **OTA trial images** are marked valid (`esp_ota_mark_app_valid_cancel_rollback`) only after a hub ACK *and* with the board's safe state reached. (Since ADR 0021 stage 1d they must also prove they can install another update.) A node whose charger never answers rolls the update back.
 - The portable library builds with `-fno-exceptions` on the host too (no-RTTI stays enforced by the ESP-IDF build; UBSan needs typeinfo on the host). OTA progress is persisted every 4 KiB, not every chunk.
 
 ## Amendment 2026-11-20 (b): red-team hardening

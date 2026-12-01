@@ -439,6 +439,7 @@ void NodeRuntime::boot() {
   ota_awake_until_ = 0;
   ota_nudge_at_ = kNever;
   trial_retry_at_ = t0;
+  if (on_trial()) ota_nudge_at_ = t0 + kOtaNudgeMs;
   ota_nudge_backoff_ms_ = kOtaNudgeMs;
   // Indicators: a wake keeps "joined" if the hub was answering before the sleep.
   hub_heard_ = warm && !outage_;
@@ -554,16 +555,31 @@ void NodeRuntime::boot() {
 
 void NodeRuntime::emit_ota_status(Priority priority) {
   const OtaRecord& r = ota_.record();
-  // b: next wanted byte while downloading, otherwise the running version.
-  const std::uint32_t b = r.state == OtaState::kDownloading ? r.received : ota_.running_version();
-  if (r.state == OtaState::kDownloading) {
+  // b: the next byte wanted while something downloads, otherwise the running version.
+  OtaState state = r.state;
+  std::uint32_t b = ota_.running_version();
+  if (state == OtaState::kDownloading) {
+    b = r.received;
+  } else if (state == OtaState::kPendingVerify && ota_.proving()) {
+    state = OtaState::kProving;
+    b = ota_.proof_received();
+  }
+  if (state == OtaState::kDownloading || state == OtaState::kProving) {
     // Only the newest progress matters: nudges must not pile up in an outage.
-    queue_.remove_if([](const DeviceEvent& q) {
-      return q.kind == EventKind::kOtaStatus &&
-             q.a == static_cast<std::int32_t>(OtaState::kDownloading);
+    queue_.remove_if([state](const DeviceEvent& q) {
+      return q.kind == EventKind::kOtaStatus && q.a == static_cast<std::int32_t>(state);
     });
   }
-  emit(kNoSlot, EventKind::kOtaStatus, priority, false, static_cast<std::int32_t>(r.state), b);
+  emit(kNoSlot, EventKind::kOtaStatus, priority, false, static_cast<std::int32_t>(state), b);
+}
+
+// The image on trial reached the hub, proved it can install another update, and
+// the board took its safe state at boot. Only then is it marked valid (here and
+// in the bootloader); otherwise the next reset rolls it back.
+void NodeRuntime::try_confirm() {
+  if (on_trial() && board_ok_ && ota_.proven() && ota_.confirm()) {
+    emit_ota_status(Priority::kP1State);
+  }
 }
 
 void NodeRuntime::discover(const Resume& r) {
@@ -1402,12 +1418,7 @@ void NodeRuntime::handle(const Downlink& d) {
   if (const auto* ack = std::get_if<Ack>(&d)) {
     queue_.ack(ack->boot_epoch, ack->seq);
     note_ack(ack->boot_epoch, ack->seq, p_.clock.now_ms());  // NVS later (flush_acks)
-    // Health check for a trial image: it reached the hub end to end, and the
-    // board took its safe state at boot. Only then is it marked valid (here and
-    // in the bootloader); otherwise the next reboot rolls it back.
-    if (ota_.record().state == OtaState::kPendingVerify && board_ok_ && ota_.confirm()) {
-      emit_ota_status(Priority::kP1State);
-    }
+    try_confirm();  // again, if the bootloader couldn't be told before
   } else if (const auto* cfg = std::get_if<ConfigUpdate>(&d)) {
     // Stale, duplicate, or the maximum revision (it would lock every later
     // config out for good: red team RT-14).
@@ -1461,6 +1472,7 @@ void NodeRuntime::handle(const Downlink& d) {
     }
     if (ota_.record().state != before) emit_ota_status(Priority::kP2Health);
     if (ota_.reboot_wanted()) start_trial();
+    try_confirm();
   } else if (std::holds_alternative<RebootRequest>(d)) {
     flush_acks();
     reboot_requested_ = true;
@@ -1682,7 +1694,11 @@ void NodeRuntime::step() {
   }
   // One progress report per batch of chunks: the hub streams the next ones
   // in its reply (device-initiated exchange, sleepy-node friendly).
-  if (ota_.record().state != OtaState::kDownloading || now >= ota_awake_until_) {
+  // On trial it keeps asking for its proof until the deadline.
+  const bool wants_data =
+      (ota_.record().state == OtaState::kDownloading && now < ota_awake_until_) ||
+      (on_trial() && !ota_.proven());
+  if (!wants_data) {
     ota_nudge_at_ = kNever;
   } else if (ota_progress_) {
     emit_ota_status(Priority::kP2Health);
@@ -1819,7 +1835,10 @@ TimeMs NodeRuntime::next_wake_ms() const {
     if (t < next) next = t;
   }
   if (acks_dirty_ && acks_dirty_since_ + kAckFlushMs < next) next = acks_dirty_since_ + kAckFlushMs;
-  if (ota_nudge_at_ != kNever) next = std::min({next, ota_nudge_at_, ota_awake_until_});
+  if (ota_nudge_at_ != kNever) {
+    next = std::min(next, ota_nudge_at_);
+    if (!on_trial()) next = std::min(next, ota_awake_until_);
+  }
   if (on_trial()) next = std::min(next, boot_ms_ + kTrialMs);
   if (ota_.reboot_wanted()) next = std::min(next, trial_retry_at_);
   if (quarantined_) {

@@ -27,8 +27,8 @@ enum class EventKind : std::uint8_t {
   kModuleFault,    // a = ModuleFault code
   kModulePresent,  // a = module code (discovery report)
   kConfigApplied,  // a = applied config revision
-  kOtaStatus,      // a = OtaState, b = next byte wanted (downloading), else running version
-  kPowerMode,      // a = PowerMode
+  kOtaStatus,  // a = OtaState, b = next byte wanted (downloading, proving), else running version
+  kPowerMode,  // a = PowerMode
   // Tamper (HD-032, HD-049), slot = kNoSlot. flag = open / active; a =
   // TamperCause (0 = the enclosure loop, as before 2026-11-22); b = 1 for a
   // state report (cold boot), 0 for a transition. Opening is P0, a restore P1.
@@ -155,6 +155,10 @@ struct OtaOffer {
   std::uint32_t size = 0;
   std::array<std::uint8_t, 32> sha256{};
 };
+// An offer of this version is not an update. It is the proof a node on trial
+// must pass (ota_proof.h). No release has it, and firmware without the proof
+// refuses it as a downgrade.
+inline constexpr std::uint32_t kOtaProofVersion = 0;
 inline constexpr std::size_t kOtaChunkMax = 128;
 struct OtaChunk {
   std::uint32_t offset = 0;

@@ -6,6 +6,7 @@
 
 #include "firmware/esp_idf/main/board_tl_sn_001.h"
 #include "firmware/esp_idf/main/board_tl_sn_002.h"
+#include "firmware/portable/ota_proof.h"
 
 namespace talos::fw::sim {
 
@@ -417,6 +418,11 @@ bool Flash::has_image(std::uint8_t slot) const {
                                   [](std::uint8_t b) { return b != 0xFF; });
 }
 
+std::vector<std::uint8_t>* Flash::space(std::uint8_t slot) {
+  if (slot == kProofSlot) return &proof_;
+  return slot <= 1 ? &slots_[slot] : nullptr;
+}
+
 bool Flash::erase(std::uint8_t slot) {
   if (slot > 1 || slot == running_slot()) return false;
   std::fill(slots_[slot].begin(), slots_[slot].end(), 0xFF);
@@ -425,28 +431,33 @@ bool Flash::erase(std::uint8_t slot) {
 }
 
 bool Flash::erase_block(std::uint8_t slot, std::uint32_t index) {
-  if (slot > 1 || slot == running_slot() ||
-      (static_cast<std::size_t>(index) + 1) * kBlock > slots_[slot].size())
+  auto* bytes = space(slot);
+  if (!bytes || slot == running_slot() ||
+      (static_cast<std::size_t>(index) + 1) * kBlock > bytes->size()) {
     return false;
+  }
   if (!power()) return false;
-  const auto first = slots_[slot].begin() + static_cast<std::ptrdiff_t>(index) * kBlock;
-  std::fill(first, first + kBlock, 0xFF);
   if (clock) clock->advance(erase_ms_per_block);
+  if (slot == kProofSlot && proof_writes_do_nothing) return true;
+  const auto first = bytes->begin() + static_cast<std::ptrdiff_t>(index) * kBlock;
+  std::fill(first, first + kBlock, 0xFF);
   return true;
 }
 
 bool Flash::write(std::uint8_t slot, std::uint32_t offset, const std::uint8_t* data,
                   std::size_t n) {
-  if (slot > 1 || slot == running_slot() || offset + n > slots_[slot].size()) return false;
+  auto* bytes = space(slot);
+  if (!bytes || slot == running_slot() || offset + n > bytes->size()) return false;
   if (!power()) return false;
-  std::copy(data, data + n, slots_[slot].begin() + offset);
+  if (slot == kProofSlot && proof_writes_do_nothing) return true;
+  std::copy(data, data + n, bytes->begin() + offset);
   return true;
 }
 
 bool Flash::read(std::uint8_t slot, std::uint32_t offset, std::uint8_t* out, std::size_t n) {
-  if (slot > 1 || offset + n > slots_[slot].size()) return false;
-  std::copy(slots_[slot].begin() + offset,
-            slots_[slot].begin() + offset + static_cast<std::ptrdiff_t>(n), out);
+  const auto* bytes = space(slot);
+  if (!bytes || offset + n > bytes->size()) return false;
+  std::copy(bytes->begin() + offset, bytes->begin() + offset + static_cast<std::ptrdiff_t>(n), out);
   return true;
 }
 
@@ -818,6 +829,21 @@ std::vector<DeviceEvent> Node::drain_and_ack() {
     link.downlink.push_back(Ack{e.boot_epoch, e.seq});
   }
   link.uplink.clear();
+  for (const auto& e : out) {
+    if (!serve_proof || e.kind != EventKind::kOtaStatus) continue;
+    if (e.a == static_cast<std::int32_t>(OtaState::kPendingVerify)) {
+      proof_version = e.b;
+      link.downlink.push_back(ProofFile("sim", proof_version).offer());
+    } else if (e.a == static_cast<std::int32_t>(OtaState::kProving)) {
+      const ProofFile proof("sim", proof_version);
+      std::uint32_t offset = e.b;
+      for (int i = 0; i < 6 && offset < ProofFile::kSize; ++i) {
+        const OtaChunk c = proof.chunk(offset);
+        offset += c.length;
+        link.downlink.push_back(c);
+      }
+    }
+  }
   return out;
 }
 

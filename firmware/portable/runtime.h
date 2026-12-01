@@ -306,6 +306,7 @@ class NodeRuntime final : public IEventSink {
   std::uint32_t ota_nudge_backoff_ms_ = kOtaNudgeMs;
   void note_ota_progress(TimeMs now);
   void start_trial();
+  void try_confirm();
   bool board_ok_ = true;
   std::uint8_t quarantined_ = 0;
   std::uint8_t aon_on_ = 0;  // AON rails this runtime switched on

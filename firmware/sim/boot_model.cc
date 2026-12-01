@@ -8,7 +8,7 @@ std::optional<std::size_t> BootModel::active(bool check_secure) const {
   std::optional<std::size_t> best;
   for (std::size_t i = 0; i < records.size(); ++i) {
     if (!usable(records[i])) continue;
-    if (check_secure && !secure_ok((records[i].seq - 1) % kSlots)) continue;
+    if (check_secure && !secure_ok(slot_of(records[i]))) continue;
     if (!best || records[i].seq > records[*best].seq) best = i;
   }
   return best;
@@ -47,7 +47,7 @@ std::optional<std::uint8_t> BootModel::reset() {
     start = 0;
   } else if (!blank) {
     if (const auto i = active(anti_rollback)) {
-      start = static_cast<int>((records[*i].seq - 1) % kSlots);
+      start = static_cast<int>(slot_of(records[*i]));
       if (records[*i].state == State::kNew) {
         Record trial = records[*i];
         trial.state = State::kPending;
@@ -84,7 +84,7 @@ std::optional<std::uint8_t> BootModel::reset() {
 bool BootModel::on_trial() const {
   if (!running_) return false;
   for (const Record& r : records) {
-    if (r.seq == UINT32_MAX || (r.seq - 1) % kSlots != *running_) continue;
+    if (r.seq == UINT32_MAX || slot_of(r) != *running_) continue;
     return r.state == State::kPending;
   }
   return false;
