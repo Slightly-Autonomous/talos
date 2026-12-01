@@ -196,6 +196,17 @@ their tests on real boards. Only the boards those tests run on are built with it
   - The hub makes it on demand, with no campaign, so a hub restart doesn't undo a good update. It is sent as
     an offer of version 0, which firmware without the proof refuses. **Update the hub before any firmware that has
     the proof:** with an older hub, the trial gets no proof and goes back.
+- **Crash loops** (`crash_guard.h`, checked before the sensors, USB and radio start): five crashes without good running
+  in between send an approved version back to the previous one.
+  - The score is in memory that survives a crash. Clean deep-sleep wakes and time awake lower it. Hub ACKs don't, or
+    a version that crashes just after reporting would never be caught. Power losses, brownouts and USB resets clear it:
+    tired cells reset a node too. A trial's crashes aren't counted against the old version.
+  - It goes back only to an image that was approved and hasn't been touched since, and keeps it after 60 s, without the
+    hub. If that one fails too (two tries), it stays where it is and still takes updates. It reports `rolled_back`.
+  - A power cut between recording the fall-back and switching would have left a record that refused every update for
+    good. The power-cut test found this. A normal start now clears that record, and the record alone refuses nothing.
+  - Not covered: an approved image that crashes before `app_main`. That it survives a panic and a watchdog reset on
+    real hardware is a bench check.
 - **Versions:** an image built as a different version than its offer is refused before it starts
   (`TALOS_FW_VERSION`, a whole number, not git's description).
 - **Tests:** `firmware/sim/boot_model.h` models the bootloader from the ESP-IDF v5.5.6 source, where a boot record is
@@ -213,7 +224,7 @@ measures size only, and nothing installs it.
   would lock out every app for good (`BootModel.ARecoveryImageWithAHighSecureVersionCouldLockOutEveryApp`).
 
 **Still to do, before any real board takes an update:**
-1. After approval, repeated crashes go back to the previous image, then to recovery. The hub keeps the soak and the rollout
+1. Recovery as the last resort, when there is no previous image to go back to. The hub keeps the soak and the rollout
    order. A node never refuses a fix because it is "soaking": that could lock it out.
 2. The recovery program itself, with limits on its battery use, and the hub showing that the node isn't sensing.
 3. Tests across versions (N-1 to N to N+1, old and new hubs, saved data, bad images), and emulated eFuses.

@@ -63,6 +63,9 @@ const char* key_name(StoreKey k) {
 constexpr std::size_t kRetainedBytes = ISleep::kMinRetainedBytes;
 static_assert(kRetainedBytes >= ISleep::kMinRetainedBytes);
 RTC_NOINIT_ATTR std::uint8_t g_retained[kRetainedBytes];
+// CrashGuard's score. Garbage after a power loss, which it checks for.
+// PROVISIONAL: the bench must show that it survives a panic and a watchdog reset.
+RTC_NOINIT_ATTR std::uint8_t g_crash[ISleep::kCrashBytes];
 #endif
 }  // namespace
 
@@ -318,11 +321,14 @@ Sleep::Sleep() {
       info_.cause = ResetCause::kBrownout;
       break;
     case ESP_RST_SW:
+      info_.cause = ResetCause::kSoftware;
+      break;
     case ESP_RST_PANIC:
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT:
-      info_.cause = ResetCause::kSoftware;
+    case ESP_RST_CPU_LOCKUP:
+      info_.cause = ResetCause::kCrash;
       break;
     default:
       info_.cause = ResetCause::kPowerOn;
@@ -376,6 +382,14 @@ void Sleep::arm_light_sleep_wake() {
 std::uint8_t* Sleep::retained() {
 #if defined(SOC_RTC_MEM_SUPPORTED) && SOC_RTC_MEM_SUPPORTED
   return g_retained;
+#else
+  return nullptr;
+#endif
+}
+
+std::uint8_t* Sleep::crash_memory() {
+#if defined(SOC_RTC_MEM_SUPPORTED) && SOC_RTC_MEM_SUPPORTED
+  return g_crash;
 #else
   return nullptr;
 #endif

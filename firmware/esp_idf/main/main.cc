@@ -12,6 +12,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "firmware/portable/board_io.h"
+#include "firmware/portable/crash_guard.h"
 #include "firmware/portable/diag.h"
 #include "firmware/portable/runtime.h"
 #include "firmware/portable/serial_link.h"
@@ -98,16 +99,22 @@ extern "C" void app_main(void) {
   using namespace talos::fw;
   static esp::Flash flash;
   if (flash.running_on_trial()) arm_trial_backstop();  // before anything that could hang
+  // Before the USB, sensors and radio: one of them may be what keeps crashing.
+  static esp::Clock clock;
+  static esp::Sleep sleeper;  // reset cause and LP RAM: a deep-sleep wake keeps the cards running
+  static esp::Store store;
+  {
+    Ota ota(clock, store, flash);
+    if (escape_crash_loop(sleeper, ota)) esp_restart();
+  }
   usb_serial_jtag_driver_config_t usb_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
   usb_serial_jtag_driver_install(&usb_cfg);
   usb_serial_jtag_vfs_use_driver();
   static const BoardSupport board = selected_board::make();
-  static esp::Clock clock;
   static esp::Gpio gpio(board);
   static esp::I2c i2c(selected_board::kI2cSda, selected_board::kI2cScl);
   static esp::BatteryAdc adc;
   static BoardIo power(i2c, clock, adc, board, &gpio);  // expanders, rails, lamps, source
-  static esp::Store store;
   // Longer than any blocking stretch in a step: an NVS page erase (tens of ms),
   // four slot power-ups at ~20 ms each, a full console line. PROVISIONAL.
   constexpr std::uint32_t kWatchdogTimeoutMs = 5'000;
@@ -122,7 +129,6 @@ extern "C" void app_main(void) {
   static ProvisionedLink link(
       on_thread ? static_cast<IDatagram&>(thread_net) : static_cast<IDatagram&>(serial_net), store);
   static Platform platform{clock, gpio, i2c, power, store, flash, link, board};
-  static esp::Sleep sleeper;  // reset cause and LP RAM: a deep-sleep wake keeps the cards running
   static NodeRuntime runtime(platform, &watchdog, &sleeper);
 
   runtime.boot();
@@ -186,7 +192,7 @@ extern "C" void app_main(void) {
       was_attached = attached;
     }
     runtime.step();
-    if (!runtime.on_trial()) g_on_trial = false;
+    if (!runtime.unapproved()) g_on_trial = false;
     if (runtime.reboot_requested()) esp_restart();
     const TimeMs now = clock.now_ms();
     if (now >= next_log) {

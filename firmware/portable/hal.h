@@ -209,11 +209,12 @@ enum class ResetCause : std::uint8_t {
   kPowerOn = 0,         // cold start, brownout, or anything that lost the rails
   kDeepSleepGpio = 1,   // deep-sleep wake from a wake line (ext1)
   kDeepSleepTimer = 2,  // deep-sleep wake from the timer
-  kSoftware = 3,        // esp_restart(), watchdog, panic: RAM lost, rails may be up
+  kSoftware = 3,        // esp_restart(): RAM lost, rails may be up
   // Appended 2026-11-22: a reset requested over USB Serial/JTAG (the outside
   // USB-C port on TL-SN-002), and a brownout (cells sagging under a TX burst).
   kUsb = 4,
   kBrownout = 5,
+  kCrash = 6,  // panic, watchdog or CPU lockup (kSoftware before 2026-12). Appended.
 };
 
 struct WakeInfo {
@@ -240,6 +241,10 @@ class ISleep {
   // runtime state, validated by the runtime (magic + CRC). nullptr if none.
   virtual std::uint8_t* retained() { return nullptr; }
   virtual std::size_t retained_size() const { return 0; }
+  // Memory for CrashGuard: kCrashBytes that survive a crash, but not a power
+  // loss. nullptr if there is none.
+  static constexpr std::size_t kCrashBytes = 12;
+  virtual std::uint8_t* crash_memory() = 0;
 };
 
 // Unreliable datagrams to/from the hub (UDP over Thread/IPv6 on the node;

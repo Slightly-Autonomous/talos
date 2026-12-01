@@ -97,6 +97,7 @@ class Sleep final : public ISleep {
   WakeInfo wake_info() override { return info_; }
   bool set_wake_enabled(std::uint8_t line, bool enabled) override;
   std::uint8_t* retained() override;
+  std::uint8_t* crash_memory() override;
   std::size_t retained_size() const override;
   // Never returns: the chip resets on wake (timer after sleep_ms, or a wake line).
   [[noreturn]] void enter_deep(std::uint64_t sleep_ms);

@@ -43,15 +43,21 @@ enum class OtaState : std::uint8_t {
   kFailed = 4,
   kRolledBack = 5,
   kProving = 6,  // only reported, never stored: on trial, downloading its proof
+  // Stored, reported as kRolledBack: going back to the previous image because
+  // the approved one keeps crashing (crash_guard.h).
+  kFallingBack = 7,
 };
 
 struct OtaRecord {
   OtaState state = OtaState::kIdle;
   std::uint8_t active_slot = 0;  // slot the bootloader runs when not trialing
   std::uint8_t target_slot = 1;  // slot being written / trialed
-  // How often this image has been handed to the bootloader. (Was `reserved`, always 0: same
-  // layout.)
-  std::uint8_t trial_starts = 0;
+  // How often the target image has been handed to the bootloader. (With the
+  // next field, the byte that was `reserved` and always 0: same layout.)
+  std::uint8_t trial_starts : 4 = 0;
+  // The other slot holds an image that was approved, and nothing has touched
+  // it since: where a crash loop goes back to.
+  std::uint8_t previous_good : 4 = 0;
   std::uint32_t active_version = 1;
   std::uint32_t target_version = 0;
   std::uint32_t size = 0;
@@ -64,6 +70,7 @@ struct BootDecision {
   std::uint8_t slot = 0;
   std::uint32_t version = 1;
   bool rolled_back = false;
+  bool trial_retry = false;  // the trial image never recorded its start
 };
 
 class Ota {
@@ -82,6 +89,18 @@ class Ota {
   // Returns false (and changes nothing) if not acceptable right now. On trial
   // only the proof is, whatever the battery: without it the trial is lost.
   bool offer(const OtaOffer& offer, bool power_ok);
+  // This approved image keeps crashing: hands the previous one to the
+  // bootloader. True: reboot now. False if there is none, or it failed too.
+  bool fall_back();
+  // A normal start (no crash loop) with a fall-back that never happened: power
+  // went before the switch, and took the crash score with it. Forgets it.
+  void abandon_fall_back();
+  // Running the previous image after fall_back(), until it has settled.
+  bool settling() const {
+    return rec_.state == OtaState::kFallingBack && flash_.running_slot() == rec_.target_slot;
+  }
+  // It has. It passed its own trial and proof before, so it needs no other.
+  bool settle();
   // Accepts only the next expected offset; resumable after reset.
   bool chunk(const OtaChunk& chunk);
   // Hands the verified image to the bootloader. Call right before rebooting;
@@ -115,6 +134,7 @@ class Ota {
   bool proof_chunk(const OtaChunk& chunk);
   void adopt_running(std::uint8_t running);
   void trial_failed();
+  void finish_fall_back();
   // Erases the blocks `size` bytes need, feeding the watchdog per block.
   bool erase_for(std::uint8_t slot, std::uint32_t size);
   void feed() {

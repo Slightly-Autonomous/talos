@@ -81,6 +81,8 @@ class NodeRuntime final : public IEventSink {
   // sleep is a reset, which would end the trial. main.cc also arms a timer
   // outside the main loop, a little later. PROVISIONAL.
   static constexpr TimeMs kTrialMs = 10u * 60u * 1000u;
+  // After a crash loop, the previous image must run this long to be kept.
+  static constexpr TimeMs kSettleMs = 60'000;
   // An image that couldn't be handed to the bootloader is tried again this often.
   static constexpr TimeMs kTrialRetryMs = 60'000;
   // Total send budget (token bucket): bursts of kSendBurst, then one send per
@@ -140,6 +142,8 @@ class NodeRuntime final : public IEventSink {
   std::uint32_t running_version() const { return ota_.running_version(); }
   // Running an update that isn't confirmed yet (see kTrialMs).
   bool on_trial() const { return ota_.record().state == OtaState::kPendingVerify; }
+  // Any reset, a deep-sleep wake included, makes the bootloader go back.
+  bool unapproved() const { return on_trial() || ota_.settling(); }
   PowerMode power_mode() const { return mode_; }
   std::uint32_t dropped_events() const { return queue_.dropped(); }
   std::uint32_t expired_events() const { return queue_.expired(); }
@@ -303,6 +307,7 @@ class NodeRuntime final : public IEventSink {
   TimeMs ota_awake_until_ = 0;
   TimeMs ota_nudge_at_ = kNever;
   TimeMs trial_retry_at_ = 0;
+  TimeMs good_while_at_ = 0;
   std::uint32_t ota_nudge_backoff_ms_ = kOtaNudgeMs;
   void note_ota_progress(TimeMs now);
   void start_trial();

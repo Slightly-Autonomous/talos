@@ -6,6 +6,8 @@
 #include <limits>
 #include <type_traits>
 
+#include "firmware/portable/crash_guard.h"
+
 namespace talos::fw {
 
 namespace {
@@ -387,6 +389,7 @@ void NodeRuntime::boot() {
       clamp_interval(config_.environment_interval_ms, kMaxEnvironmentIntervalMs);
 
   const BootDecision d = ota_.boot();
+  ota_.abandon_fall_back();  // escape_crash_loop() comes first, and reboots if it goes back
   restore_pending_critical(warm ? rs.ring_free : 0, warm ? &rs.ring_gen : nullptr);
   const TimeMs t0 = p_.clock.now_ms();
   boot_ms_ = t0;
@@ -440,6 +443,8 @@ void NodeRuntime::boot() {
   ota_nudge_at_ = kNever;
   trial_retry_at_ = t0;
   if (on_trial()) ota_nudge_at_ = t0 + kOtaNudgeMs;
+  good_while_at_ = t0 + CrashGuard::kGoodAwakeMs;
+  if (d.rolled_back && sleep_) CrashGuard(sleep_->crash_memory()).clear();
   ota_nudge_backoff_ms_ = kOtaNudgeMs;
   // Indicators: a wake keeps "joined" if the hub was answering before the sleep.
   hub_heard_ = warm && !outage_;
@@ -560,6 +565,8 @@ void NodeRuntime::emit_ota_status(Priority priority) {
   std::uint32_t b = ota_.running_version();
   if (state == OtaState::kDownloading) {
     b = r.received;
+  } else if (state == OtaState::kFallingBack) {
+    state = OtaState::kRolledBack;
   } else if (state == OtaState::kPendingVerify && ota_.proving()) {
     state = OtaState::kProving;
     b = ota_.proof_received();
@@ -1082,7 +1089,7 @@ SleepPlan NodeRuntime::sleep_plan(bool console_active) const {
   in.console_active = console_active;
   const bool downloading =
       ota_.record().state == OtaState::kDownloading && p_.clock.now_ms() < ota_awake_until_;
-  in.busy = downlink_more_ || downloading || on_trial() || ota_.reboot_wanted() ||
+  in.busy = downlink_more_ || downloading || unapproved() || ota_.reboot_wanted() ||
             tamper_.pending() || button_.pending() || user_.pending() || lamp_test_active() ||
             mount_rebaseline_at_ != kNever || mount_check_at_ != kNever || service_mode();
   in.now_ms = p_.clock.now_ms();
@@ -1715,6 +1722,14 @@ void NodeRuntime::step() {
     trial_retry_at_ = now + kTrialRetryMs;
     start_trial();
   }
+  if (ota_.settling() && now - boot_ms_ >= kSettleMs && ota_.settle()) {
+    if (sleep_) CrashGuard(sleep_->crash_memory()).clear();
+    emit_ota_status(Priority::kP1State);
+  }
+  if (now >= good_while_at_) {
+    good_while_at_ = now + CrashGuard::kGoodAwakeMs;
+    if (sleep_) CrashGuard(sleep_->crash_memory()).good_while();
+  }
 
   supervise_wake_lines(now);
   service_expanders(now);
@@ -1840,6 +1855,7 @@ TimeMs NodeRuntime::next_wake_ms() const {
     if (!on_trial()) next = std::min(next, ota_awake_until_);
   }
   if (on_trial()) next = std::min(next, boot_ms_ + kTrialMs);
+  if (ota_.settling()) next = std::min(next, boot_ms_ + kSettleMs);
   if (ota_.reboot_wanted()) next = std::min(next, trial_retry_at_);
   if (quarantined_) {
     for (std::uint8_t i = 0; i < kSlots; ++i) {

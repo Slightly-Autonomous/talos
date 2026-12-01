@@ -43,21 +43,33 @@ BootDecision Ota::boot() {
         rec_.state = OtaState::kIdle;
         rec_.active_slot = rec_.target_slot;
         rec_.active_version = rec_.target_version;
+        rec_.previous_good = 1;
         (void)save();
       } else if (running != rec_.active_slot) {
         adopt_running(running);
       } else if (rec_.state == OtaState::kPendingVerify || rec_.trial_starts >= kMaxTrialStarts) {
         trial_failed();
         d.rolled_back = true;
+      } else {
+        d.trial_retry = rec_.trial_starts > 0;
       }
       // Else the trial never started: still ready, so the runtime activates it again.
+      break;
+    case OtaState::kFallingBack:
+      if (running == rec_.target_slot) {
+        if (!on_trial) finish_fall_back();  // approved, but power went before the save
+      } else if (running != rec_.active_slot) {
+        adopt_running(running);
+      }
+      // Else it didn't start, or it crashed while settling: fall_back() decides.
       break;
     default:
       if (running != rec_.active_slot) adopt_running(running);
       break;
   }
   // The running image may have been replaced in its own slot (flashed over USB).
-  if (rec_.state != OtaState::kPendingVerify && rec_.state != OtaState::kDownloading) {
+  if (rec_.state != OtaState::kPendingVerify && rec_.state != OtaState::kDownloading &&
+      rec_.state != OtaState::kFallingBack) {
     const auto built = flash_.image_version(running);
     if (built && *built != 0 && *built != rec_.active_version) {
       rec_.active_version = *built;
@@ -65,7 +77,8 @@ BootDecision Ota::boot() {
     }
   }
   d.slot = running;
-  d.version = rec_.state == OtaState::kPendingVerify ? rec_.target_version : rec_.active_version;
+  d.version = running == rec_.target_slot && running != rec_.active_slot ? rec_.target_version
+                                                                         : rec_.active_version;
   running_version_ = d.version;
   return d;
 }
@@ -92,12 +105,61 @@ void Ota::trial_failed() {
   (void)save();
 }
 
+bool Ota::fall_back() {
+  if (flash_.running_on_trial()) return false;  // its next reset ends it anyway
+  if (rec_.state == OtaState::kFallingBack) {
+    if (flash_.running_slot() != rec_.active_slot) return false;
+  } else {
+    if (!rec_.previous_good || rec_.state == OtaState::kDownloading ||
+        rec_.state == OtaState::kReadyToBoot) {
+      return false;
+    }
+    rec_.state = OtaState::kFallingBack;
+    rec_.target_slot = static_cast<std::uint8_t>(rec_.active_slot ^ 1u);
+    rec_.target_version = flash_.image_version(rec_.target_slot).value_or(0);
+    rec_.trial_starts = 0;
+  }
+  if (rec_.trial_starts < kMaxTrialStarts) {
+    rec_.trial_starts = (rec_.trial_starts + 1) & 0xF;
+    if (!save()) return false;
+    feed();
+    if (flash_.select_slot(rec_.target_slot)) return true;
+  }
+  // The previous image doesn't start, or crashes too. Don't go back and forth.
+  rec_.state = OtaState::kIdle;
+  rec_.previous_good = 0;
+  (void)save();
+  return false;
+}
+
+void Ota::abandon_fall_back() {
+  if (rec_.state != OtaState::kFallingBack || settling()) return;
+  rec_.state = OtaState::kIdle;
+  (void)save();  // if it's lost, the next start does this again
+}
+
+bool Ota::settle() {
+  if (!settling()) return false;
+  if (!flash_.mark_running_valid()) return false;
+  finish_fall_back();
+  return true;
+}
+
+void Ota::finish_fall_back() {
+  rec_.state = OtaState::kRolledBack;  // what the hub needs to hear
+  rec_.active_slot = rec_.target_slot;
+  rec_.active_version = rec_.target_version;
+  rec_.previous_good = 0;  // the other image is the one that kept crashing
+  (void)save();
+}
+
 bool Ota::activate() {
   if (rec_.state != OtaState::kReadyToBoot) return false;
-  ++rec_.trial_starts;
+  const OtaRecord before = rec_;
+  rec_.trial_starts = (rec_.trial_starts + 1) & 0xF;
   // Recorded first: a trial the record doesn't know about couldn't be confirmed.
   if (!save()) {
-    --rec_.trial_starts;
+    rec_ = before;
     return false;  // still ready: tried again later
   }
   feed();
@@ -122,8 +184,9 @@ bool Ota::erase_for(std::uint8_t slot, std::uint32_t size) {
 bool Ota::offer(const OtaOffer& offer, bool power_ok) {
   if (offer.version == kOtaProofVersion) return proof_offer(offer);
   if (!power_ok) return false;
-  if (rec_.state == OtaState::kReadyToBoot || rec_.state == OtaState::kPendingVerify) {
-    return false;  // busy until the trial boot resolves
+  if (rec_.state == OtaState::kReadyToBoot || rec_.state == OtaState::kPendingVerify ||
+      settling()) {
+    return false;  // busy until the new or previous image has settled
   }
   if (rec_.state == OtaState::kDownloading) {
     const bool same = offer.version == rec_.target_version && offer.sha256 == rec_.sha256;
@@ -139,6 +202,14 @@ bool Ota::offer(const OtaOffer& offer, bool power_ok) {
   if (offer.size == 0 || offer.size > flash_.slot_capacity() ||
       offer.version <= rec_.active_version) {
     return false;  // empty, too large, or a downgrade
+  }
+  // About to erase it, so it's no longer somewhere to go back to. Recorded first.
+  if (rec_.previous_good) {
+    rec_.previous_good = 0;
+    if (!save()) {
+      rec_.previous_good = 1;
+      return false;
+    }
   }
   // The slot that isn't running, whatever the record says.
   rec_.target_slot = static_cast<std::uint8_t>(flash_.running_slot() ^ 1u);
@@ -229,6 +300,7 @@ bool Ota::confirm() {
   rec_.state = OtaState::kIdle;
   rec_.active_slot = rec_.target_slot;
   rec_.active_version = rec_.target_version;
+  rec_.previous_good = 1;  // the image this one replaced
   return save();
 }
 

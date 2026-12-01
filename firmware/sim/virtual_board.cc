@@ -6,6 +6,7 @@
 
 #include "firmware/esp_idf/main/board_tl_sn_001.h"
 #include "firmware/esp_idf/main/board_tl_sn_002.h"
+#include "firmware/portable/crash_guard.h"
 #include "firmware/portable/ota_proof.h"
 
 namespace talos::fw::sim {
@@ -763,6 +764,14 @@ void Node::boot() {
     ++flash.early_deaths;
     (void)flash.boot.reset();
   }
+  // As main.cc does first.
+  Ota ota(clock, store, flash, &watchdog);
+  if (escape_crash_loop(sleep, ota)) {
+    ++reboots_;
+    sleep.info = WakeInfo{ResetCause::kSoftware, 0};
+    boot();
+    return;
+  }
   if (rev_a_) board_io_.emplace(i2c, clock, adc, board);  // same storage: platform_ stays bound
   if (sn002_) board_io_.emplace(i2c, clock, adc, board, &gpio);
   runtime_.emplace(platform_, &watchdog, &sleep);
@@ -771,6 +780,11 @@ void Node::boot() {
   sleep.info = WakeInfo{};  // the next reset is a plain one unless a test says otherwise
 
   for (std::uint8_t l = 0; l < 32; ++l) last_lines_[l] = gpio.read(l);
+}
+
+void Node::crash() {
+  sleep.info = WakeInfo{ResetCause::kCrash, 0};
+  boot();
 }
 
 void Node::wake_from_deep_sleep(std::uint32_t lines) {
@@ -809,11 +823,12 @@ void Node::run_for(TimeMs ms) {
     }
     if (runtime_->reboot_requested()) {
       ++reboots_;
+      sleep.info = WakeInfo{ResetCause::kSoftware, 0};
       boot();
     } else if (esp_polling && clock.now_ms() - watchdog.last_feed_ms > watchdog.timeout_ms) {
       ++watchdog.bites;  // task watchdog panic: the chip resets
       ++reboots_;
-      boot();
+      crash();
     }
   }
 }

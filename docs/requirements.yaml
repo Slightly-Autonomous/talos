@@ -432,6 +432,12 @@ requirements:
     test: "//firmware/sim:ota_boot_test (AVersionThatCannotInstallAnotherNeverBecomesPermanent, TheProof*), //firmware/sim:node_test (Ota.*), //server:coap_test (TheProofNeedsNoCampaign, and a full update over UDP); real boards pending"
     severity: critical
     status: verified_sim
+  - id: REQ-072
+    statement: An approved version that keeps crashing is replaced by the previous approved one, without the hub, only if that image is untouched; brownouts, power losses, USB resets and a trial's crashes don't count; it never goes back and forth for ever, and no interrupted fall-back can block later updates
+    subsystem: firmware.ota
+    test: "//firmware/sim:ota_boot_test (CrashLoop.*, AnUnapprovedImageNeverDeepSleeps); memory that survives a crash on real boards pending"
+    severity: critical
+    status: verified_sim
   - id: REQ-070
     statement: The flash layout is the same in development and production and never changes after provisioning, and every image leaves at least 15 % of its slot free; until real-board tests pass, normal builds refuse every wireless update
     subsystem: firmware.ota

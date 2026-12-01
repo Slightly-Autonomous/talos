@@ -29,6 +29,7 @@ cc_library(
         "board_io.h",
         "coap_link.h",
         "console_policy.h",
+        "crash_guard.h",
         "diag.h",
         "event_queue.h",
         "hal.h",

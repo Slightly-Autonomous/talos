@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "common/sha256/sha256.h"
+#include "firmware/portable/crash_guard.h"
 #include "firmware/portable/ota.h"
 #include "firmware/portable/ota_proof.h"
 #include "firmware/sim/boot_model.h"
@@ -363,12 +364,74 @@ TEST(OtaBoot, ATrialStaysAwakeAndGoesBackAtItsDeadline) {
   n.run_for(NodeRuntime::kTrialMs - 10'000);
   EXPECT_EQ(n.reboots(), reboots);
   EXPECT_TRUE(n.runtime().on_trial());
-  EXPECT_NE(n.runtime().sleep_plan(false).kind, SleepPlan::Kind::kDeep);
   n.run_for(20'000);
   EXPECT_EQ(n.reboots(), reboots + 1);
   EXPECT_EQ(n.runtime().ota().state, OtaState::kRolledBack);
   EXPECT_EQ(n.runtime().running_version(), 1u);
   EXPECT_FALSE(n.flash.has_image(1));
+}
+
+// Waking from deep sleep is a reset, so it would end a trial, or a return to
+// the previous image. Nothing else may be what keeps the node awake here, so
+// each check follows one that this same idle node does deep sleep.
+TEST(OtaBoot, AnUnapprovedImageNeverDeepSleeps) {
+  const auto run_acked = [](Node& n, TimeMs ms) {
+    for (TimeMs t = 0; t < ms; t += 1'000) {
+      n.run_for(1'000);
+      (void)n.drain_and_ack();
+    }
+    n.run_for(10);
+  };
+  const auto deep_sleeps = [&](Node& n, TimeMs ms) {
+    for (TimeMs t = 0; t < ms; t += 500) {
+      n.run_for(500);
+      (void)n.drain_and_ack();
+      n.run_for(5);
+      if (n.runtime().sleep_plan(false).kind == SleepPlan::Kind::kDeep) return true;
+    }
+    return false;
+  };
+  const TimeMs warm = PirDriver::kPir223d.warm_min_ms + PirDriver::kPir223d.quiet_ms + 1'000;
+  Node n(tl_sn_002_board());
+  n.sn002().usb = false;
+  n.adc.mv = 3'000;
+  n.hall(0).set_field(30'000, 0, 0);  // door closed
+  n.boot();
+  run_acked(n, warm);
+  ASSERT_TRUE(deep_sleeps(n, 10'000));
+
+  n.serve_proof = false;
+  update(n, 2, true, 40);
+  ASSERT_TRUE(n.runtime().on_trial());
+  run_acked(n, warm);
+  EXPECT_FALSE(deep_sleeps(n, 60'000));
+  ASSERT_TRUE(n.runtime().on_trial());
+  n.serve_proof = true;
+  run_acked(n, 120'000);
+  ASSERT_EQ(n.runtime().ota().active_version, 2u);
+  ASSERT_TRUE(deep_sleeps(n, 60'000));
+
+  // Going back, on a board with no motion sensor: warming one up would keep it
+  // awake for all of the settling time anyway.
+  BoardSupport board = default_board();
+  board.power_profile = PowerProfile::kDeepSleep;
+  Node m(board);
+  m.power.source_ = PowerSource::kBatteryOnly;
+  m.boot();
+  update(m, 2);
+  ASSERT_EQ(m.runtime().ota().active_version, 2u);
+  m.boot();
+  ASSERT_TRUE(deep_sleeps(m, NodeRuntime::kSettleMs - 5'000));
+  Ota ota(m.clock, m.store, m.flash);
+  ota.boot();
+  ASSERT_TRUE(ota.fall_back());
+  m.boot();
+  ASSERT_TRUE(m.runtime().unapproved());
+  EXPECT_FALSE(deep_sleeps(m, NodeRuntime::kSettleMs - 5'000));
+  ASSERT_TRUE(m.runtime().unapproved());
+  run_acked(m, 10'000);
+  ASSERT_FALSE(m.runtime().unapproved());
+  EXPECT_TRUE(deep_sleeps(m, 60'000));
 }
 
 // The whole point of stage 1d: a version that works in every other way, but
@@ -459,6 +522,250 @@ TEST(OtaBoot, TheProofOnlyRunsOnTrialAndNeverTouchesAnAppSlot) {
   // The file is different for each device and version.
   EXPECT_NE(proof.offer().sha256, ProofFile("sim", 3).offer().sha256);
   EXPECT_NE(proof.offer().sha256, ProofFile("other", 2).offer().sha256);
+}
+
+// --- crash loops ------------------------------------------------------------------------
+
+constexpr int kCrashesToLoop = CrashGuard::kLimit / CrashGuard::kCrashPoints;
+
+// v2 (slot 1) replaced v1 (slot 0), with nothing downloaded since.
+void run_v2(Node& n) {
+  n.flash.versions = {1, 2};
+  n.boot();
+  update(n, 2);
+  ASSERT_EQ(n.runtime().running_version(), 2u);
+  ASSERT_EQ(n.flash.running_slot(), 1);
+}
+
+TEST(CrashLoop, GoesBackToThePreviousVersionAndKeepsIt) {
+  Node n(default_board());
+  run_v2(n);
+  for (int i = 1; i < kCrashesToLoop; ++i) {
+    n.crash();
+    n.run_for(5'000);
+    (void)n.drain_and_ack();  // it reports fine, then crashes: ACKs don't help it
+    ASSERT_EQ(n.flash.running_slot(), 1) << i;
+  }
+  n.crash();
+  EXPECT_EQ(n.flash.running_slot(), 0);
+  EXPECT_EQ(n.runtime().running_version(), 1u);
+  EXPECT_TRUE(n.runtime().unapproved());
+  n.link.connected = false;  // going back must not need the hub
+  n.run_for(NodeRuntime::kSettleMs + 1'000);
+  EXPECT_FALSE(n.runtime().unapproved());
+  EXPECT_FALSE(n.flash.running_on_trial());
+  for (int i = 0; i < 2; ++i) {
+    n.boot();
+    EXPECT_EQ(n.flash.running_slot(), 0);
+    expect_sound(n);
+  }
+  n.link.connected = true;
+  n.run_for(60'000);
+  const auto events = n.drain_and_ack();
+  EXPECT_TRUE(std::any_of(events.begin(), events.end(), [](const DeviceEvent& e) {
+    return e.kind == EventKind::kOtaStatus &&
+           e.a == static_cast<std::int32_t>(OtaState::kRolledBack) && e.b == 1u;
+  }));
+  n.flash.versions[1] = 3;  // the fix installs normally
+  update(n, 3);
+  EXPECT_EQ(n.runtime().ota().active_version, 3u);
+  expect_sound(n);
+}
+
+TEST(CrashLoop, OnlyCrashesInARowCount) {
+  struct Case {
+    const char* what;
+    void (*between)(Node&);
+  };
+  const Case cases[] = {
+      {"brownouts (tired cells)",
+       [](Node& n) {
+         n.sleep.info.cause = ResetCause::kBrownout;
+         n.boot();
+       }},
+      {"USB resets",
+       [](Node& n) {
+         n.sleep.info.cause = ResetCause::kUsb;
+         n.boot();
+       }},
+      {"eight clean sleeps",
+       [](Node& n) {
+         for (std::uint32_t i = 0; i < CrashGuard::kCrashPoints; ++i) n.wake_from_deep_sleep(0);
+       }},
+      {"ten good minutes", [](Node& n) { n.run_for(CrashGuard::kGoodAwakeMs + 1'000); }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Node n(default_board());
+    run_v2(n);
+    for (int i = 0; i < 3 * kCrashesToLoop; ++i) {
+      n.crash();
+      ASSERT_EQ(n.flash.running_slot(), 1) << i;
+      c.between(n);
+      ASSERT_EQ(n.flash.running_slot(), 1) << i;
+    }
+    EXPECT_FALSE(n.runtime().unapproved());
+  }
+  // Brownouts and power losses alone never go back, however many.
+  for (const ResetCause cause : {ResetCause::kBrownout, ResetCause::kPowerOn}) {
+    Node n(default_board());
+    run_v2(n);
+    for (int i = 0; i < 50; ++i) {
+      n.sleep.info.cause = cause;
+      n.boot();
+      // Every time: going back and then giving up would end on this slot too.
+      ASSERT_EQ(n.flash.running_slot(), 1) << i;
+    }
+  }
+}
+
+TEST(CrashLoop, NeverGoesBackToAnImageItCannotTrust) {
+  struct Case {
+    const char* what;
+    void (*prepare)(Node&);
+  };
+  const Case cases[] = {
+      {"a download has begun over it",
+       [](Node& n) {
+         n.flash.versions[0] = 3;
+         n.link.downlink.push_back(offer_for(image(3), 3));
+         n.run_for(5);
+         ASSERT_EQ(n.runtime().ota().state, OtaState::kDownloading);
+       }},
+      {"it failed its trial",
+       [](Node& n) {
+         n.flash.versions[0] = 3;
+         update(n, 3, /*hub_hears=*/false, 20);
+         ASSERT_TRUE(n.runtime().on_trial());
+         n.boot();
+         ASSERT_EQ(n.runtime().ota().state, OtaState::kRolledBack);
+       }},
+      {"its image can't be loaded",
+       [](Node& n) { n.flash.boot.loadable = [](std::uint8_t slot) { return slot == 1; }; }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Node n(default_board());
+    run_v2(n);
+    c.prepare(n);
+    for (int i = 0; i < 3 * kCrashesToLoop; ++i) {
+      n.crash();
+      ASSERT_EQ(n.flash.running_slot(), 1) << i;  // it keeps running
+    }
+    EXPECT_EQ(n.runtime().running_version(), 2u);
+    EXPECT_FALSE(n.runtime().unapproved());
+    EXPECT_NE(n.runtime().ota().state, OtaState::kFallingBack);
+  }
+  Node first(default_board());  // never updated
+  first.boot();
+  for (int i = 0; i < 3 * kCrashesToLoop; ++i) first.crash();
+  EXPECT_EQ(first.flash.running_slot(), 0);
+}
+
+// If the previous version crashes too (a hardware fault, say), the node must
+// not go back and forth for ever.
+TEST(CrashLoop, GivesUpIfThePreviousVersionCrashesToo) {
+  Node n(default_board());
+  run_v2(n);
+  int switches = 0;
+  std::uint8_t slot = 1;
+  for (int i = 0; i < 10 * kCrashesToLoop; ++i) {
+    n.crash();
+    n.run_for(5'000);
+    if (n.flash.running_slot() != slot) ++switches;
+    slot = n.flash.running_slot();
+  }
+  // There and back once: its second try starts within the same restart.
+  EXPECT_EQ(switches, 2);
+  EXPECT_EQ(n.flash.running_slot(), 1);
+  EXPECT_EQ(n.runtime().ota().state, OtaState::kIdle);
+  n.flash.versions[0] = 3;
+  update(n, 3);  // still takes the fix
+  EXPECT_EQ(n.runtime().ota().active_version, 3u);
+}
+
+// Each failed trial ends with a crash, but not a crash of the image that's left.
+TEST(CrashLoop, ATrialsCrashesAreNotBlamedOnTheOldVersion) {
+  Node n(default_board());
+  run_v2(n);
+  for (int i = 1; i < kCrashesToLoop; ++i) n.crash();  // one short of a loop
+  n.flash.versions[0] = 3;
+  update(n, 3, /*hub_hears=*/false, 20);
+  ASSERT_TRUE(n.runtime().on_trial());
+  n.crash();
+  EXPECT_EQ(n.flash.running_slot(), 1);
+  EXPECT_EQ(n.runtime().ota().state, OtaState::kRolledBack);
+  EXPECT_EQ(CrashGuard(n.sleep.crash_memory()).score(), 0u);
+}
+
+TEST(CrashLoop, APowerCutAtAnyStepOfGoingBackIsRecovered) {
+  std::uint32_t total = 0;
+  for (std::optional<std::uint32_t> cut; !cut || *cut <= total; cut = cut ? *cut + 1 : 0) {
+    SCOPED_TRACE(testing::Message() << "cut after " << cut.value_or(9999) << " of " << total);
+    Node n(default_board());
+    run_v2(n);
+    for (int i = 1; i < kCrashesToLoop; ++i) n.crash();
+    const auto before = n.power_switch.changes();
+    if (cut) n.cut_power_after(*cut);
+    n.crash();
+    n.run_for(NodeRuntime::kSettleMs + 1'000);
+    if (!cut) total = n.power_switch.changes() - before;
+    n.power_switch.restore();
+    n.boot();  // the power is back: the score is gone
+    n.run_for(NodeRuntime::kSettleMs + 1'000);
+    n.boot();
+    n.run_for(20);
+    expect_sound(n);
+    const std::uint32_t now = n.runtime().running_version();
+    EXPECT_TRUE(now == 1 || now == 2) << now;
+    EXPECT_FALSE(n.runtime().unapproved());
+    n.flash.versions[n.flash.running_slot() ^ 1] = 5;
+    update(n, 5, true, 200);
+    EXPECT_EQ(n.runtime().ota().active_version, 5u) << "the next update failed";
+    if (testing::Test::HasFailure()) return;
+  }
+  EXPECT_GT(total, 5u);
+}
+
+// Power went after the node recorded that it would go back, but before it did.
+// Unresolved, that record would refuse every later update, for good.
+TEST(CrashLoop, AFallBackThatNeverHappenedDoesNotBlockUpdates) {
+  for (const bool runtime_clears_it : {true, false}) {
+    SCOPED_TRACE(runtime_clears_it);
+    Node n(default_board());
+    run_v2(n);
+    Ota ota(n.clock, n.store, n.flash);
+    ota.boot();
+    n.cut_power_after(1);  // the record is saved, the switch isn't
+    EXPECT_FALSE(ota.fall_back());
+    n.power_switch.restore();
+    if (runtime_clears_it) {
+      n.boot();
+      EXPECT_EQ(n.runtime().ota().state, OtaState::kIdle);
+      EXPECT_EQ(n.flash.running_slot(), 1);
+    } else {  // the updater alone takes the next offer, whatever the record says
+      n.flash.boot.reset();
+      Ota again(n.clock, n.store, n.flash);
+      again.boot();
+      ASSERT_EQ(again.record().state, OtaState::kFallingBack);
+      EXPECT_TRUE(again.offer(offer_for(image(3), 3), true));
+    }
+  }
+}
+
+TEST(CrashLoop, TheScoreIgnoresGarbageAndMissingMemory) {
+  std::array<std::uint8_t, ISleep::kCrashBytes> memory;
+  memory.fill(0xA5);  // as after a power loss
+  CrashGuard guard(memory.data());
+  EXPECT_FALSE(guard.crash_loop());
+  for (int i = 0; i < kCrashesToLoop; ++i) guard.on_start(ResetCause::kCrash);
+  EXPECT_TRUE(guard.crash_loop());
+  EXPECT_TRUE(CrashGuard(memory.data()).crash_loop());  // the next start sees it
+  memory[5] ^= 1;
+  EXPECT_FALSE(CrashGuard(memory.data()).crash_loop());
+  CrashGuard none(nullptr);
+  for (int i = 0; i < 50; ++i) none.on_start(ResetCause::kCrash);
+  EXPECT_FALSE(none.crash_loop());
 }
 
 }  // namespace

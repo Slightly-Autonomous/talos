@@ -506,6 +506,8 @@ class Sleep final : public ISleep {
   }
   std::uint8_t* retained() override { return ram.data(); }
   std::size_t retained_size() const override { return ram.size(); }
+  std::uint8_t* crash_memory() override { return crash_ram.data(); }
+  std::array<std::uint8_t, kCrashBytes> crash_ram{};
   bool wake_enabled(std::uint8_t line) const { return (masked & (1u << line)) == 0; }
   WakeInfo info;
   std::uint32_t masked = 0;
@@ -565,6 +567,8 @@ class Node {
   // expanders and every powered card kept running. `lines`: the wake lines
   // that fired (bit n = GPIO n); 0 = a timer wake.
   void wake_from_deep_sleep(std::uint32_t lines);
+  // A panic or watchdog reset: the crash score survives it, RAM doesn't.
+  void crash();
 
   // Advances virtual time in 1 ms ticks, stepping the runtime when it is due
   // or a wake line changed; handles requested reboots.
