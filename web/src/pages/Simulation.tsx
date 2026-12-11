@@ -6,10 +6,17 @@ import { HubError } from "@talos/contracts/client";
 import { useHub } from "../hub/HubProvider";
 import { requestLock } from "../model/commands";
 
+// Devices whose replies can be broken on purpose, to show a command that is never verified.
+const FAULTY = ["patio_speaker", "lock-3"];
+const FAULTS = ["none", "silent_ack", "no_response", "jam"];
+
 const DEVSIM_URL = import.meta.env.VITE_DEVSIM_URL ?? "http://localhost:8090";
 
 interface SimStatus {
-  devices: Record<string, { fault: string; state: Record<string, unknown> }>;
+  devices: Record<
+    string,
+    { kind?: string; seq?: number; fault: string; state: Record<string, unknown> }
+  >;
 }
 
 async function sim(path: string, body?: unknown): Promise<unknown> {
@@ -109,25 +116,58 @@ export function Simulation() {
         <button onClick={act("Lock front door", () => lockDoor(true))}>Lock front door</button>
         <button onClick={act("Unlock front door", () => lockDoor(false))}>Unlock front door</button>
       </div>
-      <h3>Faults</h3>
-      <div className="sim-actions">
-        {["patio_speaker", "lock-3"].map((d) =>
-          ["none", "silent_ack", "no_response", "jam"].map((f) => (
-            <button
-              key={`${d}-${f}`}
-              className={status.devices[d]?.fault === f ? "selected" : ""}
-              onClick={act(`${d} fault ${f}`, () =>
-                sim("/v1/sim/fault", { device_id: d, fault: f }),
-              )}
-            >
-              {d}: {f}
-            </button>
-          )),
-        )}
-      </div>
-      {message && <p className="muted">{message}</p>}
+      <p className="muted small" role="status" aria-live="polite" data-testid="sim-message">
+        {message}
+      </p>
       <h3>Virtual devices</h3>
-      <pre className="small">{JSON.stringify(status.devices, null, 2)}</pre>
+      <table className="sim-table">
+        <thead>
+          <tr>
+            <th>Device</th>
+            <th>Kind</th>
+            <th>State</th>
+            <th>Seq</th>
+            <th>Fault</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(status.devices).map(([id, d]) => (
+            <tr key={id} data-testid={`sim-device-${id}`}>
+              <td className="mono">{id}</td>
+              <td className="muted">{d.kind ?? ""}</td>
+              <td className="mono muted">
+                {Object.entries(d.state).length
+                  ? Object.entries(d.state)
+                      .map(([k, v]) => `${k} ${String(v)}`)
+                      .join(" · ")
+                  : "–"}
+              </td>
+              <td className="mono muted">{d.seq ?? ""}</td>
+              <td>
+                {FAULTY.includes(id) ? (
+                  <div className="seg" role="group" aria-label={`${id} fault`}>
+                    {FAULTS.map((f) => (
+                      <button
+                        key={f}
+                        className={d.fault === f ? "on" : undefined}
+                        aria-pressed={d.fault === f}
+                        aria-label={`${id}: ${f}`}
+                        onClick={act(`${id} fault ${f}`, () =>
+                          sim("/v1/sim/fault", { device_id: id, fault: f }),
+                        )}
+                      >
+                        {f.replace("_", " ")}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="muted">{d.fault}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

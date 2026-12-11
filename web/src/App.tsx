@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { HubClient } from "@talos/contracts/client";
 import { HubProvider, useHub } from "./hub/HubProvider";
 import { Connect } from "./pages/Connect";
@@ -8,8 +8,18 @@ import { Replay } from "./pages/Replay";
 import { Simulation } from "./pages/Simulation";
 import { Configure } from "./pages/Configure";
 
-const TABS = ["Live", "Replay", "Configure", "Engineering", "Simulation"] as const;
-type Tab = (typeof TABS)[number];
+import { TABS, tabFromHash, tabHash, type Tab } from "./model/view";
+
+// The open page follows the address: back, forward and reload all keep it.
+function useTab(): [Tab, (t: Tab) => void] {
+  const [tab, setTab] = useState<Tab>(() => tabFromHash(window.location.hash));
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return [tab, (t) => (window.location.hash = tabHash(t))];
+}
 
 export function App() {
   const [conn, setConn] = useState<{ client: HubClient; url: string }>();
@@ -22,12 +32,20 @@ export function App() {
 }
 
 function Shell({ url, onDisconnect }: { url: string; onDisconnect: () => void }) {
-  const [tab, setTab] = useState<Tab>("Live");
-  const { status, error, stateStale } = useHub();
+  const [tab, setTab] = useTab();
+  const { status, error, stateStale, property } = useHub();
   return (
     <div className="app">
       <header className="topbar">
-        <strong>Talos</strong>
+        <h1 className="brand">
+          <span>Talos</span>
+          {property && (
+            <>
+              <span className="sep">/</span>
+              <span className="place mono">{property.id}</span>
+            </>
+          )}
+        </h1>
         <nav role="tablist">
           {TABS.map((t) => (
             <button
@@ -42,8 +60,8 @@ function Shell({ url, onDisconnect }: { url: string; onDisconnect: () => void })
           ))}
         </nav>
         <span className={`conn conn-${status}`} title={error} data-testid="connection">
-          {status === "live" ? "Live" : status === "connecting" ? "Connecting…" : "Reconnecting…"} ·{" "}
-          {url}
+          {status === "live" ? "Live" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
+          <span className="conn-url">{url.replace(/^https?:\/\//, "")}</span>
           {stateStale && (
             <span className="conn-stale" data-testid="state-stale">
               {" "}

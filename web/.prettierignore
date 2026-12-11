@@ -3,3 +3,4 @@ src/gen
 node_modules
 test-results
 playwright-report
+.ui-sweep

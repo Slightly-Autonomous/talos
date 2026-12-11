@@ -45,7 +45,8 @@ test("a stale closed door is drawn unknown with its last value, never closed", (
   const line = g.querySelector("line")!;
   expect(line.getAttribute("class")).toContain("portal-unknown");
   expect(line.getAttribute("class")).not.toContain("portal-closed");
-  expect(line.textContent).toBe("front_door: unknown (last: closed)");
+  // The words are its accessible name (and its hover tip): unknown, with the last value.
+  expect(g.getAttribute("aria-label")).toBe("front_door: unknown (last: closed)");
 });
 
 test("a fresh closed door is drawn closed", () => {

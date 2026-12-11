@@ -65,3 +65,48 @@ test("an idle stream drops 'live', and failed state reads render capabilities un
   expect(screen.getByTestId("freshness").textContent).toBe(String(Freshness.UNKNOWN));
   expect(screen.getByTestId("status").textContent).toBe("reconnecting");
 });
+
+test("losing the hub ages state to unknown at once, not at the next poll", async () => {
+  let up = true;
+  const client = {
+    config: () => Promise.reject(new Error("no config api")),
+    property: () => Promise.resolve(create(PropertySchema, { id: "house-01" })),
+    journal: () =>
+      up
+        ? Promise.resolve(create(JournalPageSchema, {}))
+        : Promise.reject(new HubError(0, "unreachable", "down")),
+    state: () =>
+      up
+        ? Promise.resolve(
+            create(StateResponseSchema, {
+              capabilities: [
+                {
+                  ref: { deviceId: "node-12", capabilityId: "contact.open_state" },
+                  value: { kind: { case: "contact", value: { open: false } } },
+                  freshness: Freshness.FRESH,
+                },
+              ],
+            }),
+          )
+        : Promise.reject(new HubError(0, "unreachable", "down")),
+    // The hub stops: the stream breaks and nothing answers after that.
+    // eslint-disable-next-line require-yield
+    events: async function* () {
+      await new Promise((r) => setTimeout(r, 50));
+      up = false;
+      throw new HubError(0, "unreachable", "connection refused");
+    },
+  } as unknown as HubClient;
+
+  render(
+    <HubProvider client={client}>
+      <Probe />
+    </HubProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("live"));
+  await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("reconnecting"));
+  await waitFor(() => expect(screen.getByTestId("stale").textContent).toBe("true"), {
+    timeout: 1000,
+  });
+  expect(screen.getByTestId("freshness").textContent).toBe(String(Freshness.UNKNOWN));
+});

@@ -1,9 +1,18 @@
 import type { StateResponse } from "@talos/contracts/talos/api/v1/api_pb";
 import { commandStatusName, outcomeBadge, sortedCommands } from "../model/view";
 
-export function CommandList({ state }: { state: StateResponse | undefined }) {
-  const commands = sortedCommands(state);
-  if (commands.length === 0) return <p className="muted">No commands yet.</p>;
+export function CommandList({
+  state,
+  deviceIds,
+}: {
+  state: StateResponse | undefined;
+  /** Only commands for these devices. */
+  deviceIds?: string[];
+}) {
+  const commands = sortedCommands(state).filter(
+    (c) => !deviceIds || deviceIds.includes(c.command?.target?.deviceId ?? ""),
+  );
+  if (commands.length === 0) return <p className="muted small">No commands yet.</p>;
   return (
     <ul className="commands" data-testid="commands">
       {commands.slice(0, 20).map((c) => {

@@ -2,6 +2,7 @@
 // through the hub's media proxy (devsim plays Frigate), stream loss shown as DOWN, and a bookmark
 // verified only by its clip.
 import { expect, test } from "@playwright/test";
+import { openDevice } from "./live";
 
 const DEVSIM = "http://127.0.0.1:8090";
 
@@ -14,6 +15,8 @@ test("camera stream, snapshots through the hub, stream loss and a verified bookm
   await page.getByTestId("connect").click();
   await expect(page.getByTestId("connection")).toContainText("Live");
 
+  // The camera's dot on the plan is its recorder view; clicking it opens the whole camera.
+  await openDevice(page, "cam_patio_video", "cam_patio");
   const camera = page.getByTestId("camera-cam_patio");
   await expect(camera.getByTestId("stream-cam_patio")).toHaveAttribute("data-stream", "streaming");
 
@@ -36,6 +39,7 @@ test("camera stream, snapshots through the hub, stream loss and a verified bookm
   await page.getByRole("tab", { name: "Simulation" }).click();
   await page.getByTestId("sim-backyard-motion").click();
   await page.getByRole("tab", { name: "Live" }).click();
+  await openDevice(page, "cam_patio_video", "cam_patio");
   await expect(
     page.getByTestId("command-camera.bookmark").first().getByTestId("outcome"),
   ).toHaveText("Verified", { timeout: 20_000 });

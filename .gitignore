@@ -6,6 +6,7 @@ MODULE.bazel.lock.tmp
 # Node / web
 node_modules/
 web/dist/
+web/.ui-sweep/
 packages/contracts/src/gen/
 *.tsbuildinfo
 

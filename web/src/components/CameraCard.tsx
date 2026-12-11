@@ -4,7 +4,13 @@
 import { useEffect, useState } from "react";
 import { HubError } from "@talos/contracts/client";
 import { useHub } from "../hub/HubProvider";
-import { recentDetections, streamView, type CameraGroup, type DetectionView } from "../model/view";
+import {
+  clock,
+  recentDetections,
+  streamView,
+  type CameraGroup,
+  type DetectionView,
+} from "../model/view";
 
 const TONE = { streaming: "fresh", down: "fault", unknown: "unknown" } as const;
 
@@ -32,13 +38,7 @@ function Snapshot({ d }: { d: DetectionView }) {
   if (!d.mediaId || !d.hasSnapshot) return <div className="snapshot muted small">no image</div>;
   if (error) return <div className="snapshot muted small">image {error}</div>;
   if (!url) return <div className="snapshot muted small">loading…</div>;
-  return (
-    <img
-      className="snapshot"
-      src={url}
-      alt={`${d.label} at ${new Date(d.atMs).toLocaleTimeString()}`}
-    />
-  );
+  return <img className="snapshot" src={url} alt={`${d.label} at ${clock(d.atMs)}`} />;
 }
 
 export function CameraCard({ group }: { group: CameraGroup }) {
@@ -63,9 +63,10 @@ export function CameraCard({ group }: { group: CameraGroup }) {
   }
 
   return (
-    <div className="camera" data-testid={`camera-${group.host.id}`}>
+    <div className="camera" data-testid={`camera-${group.host.id}`} data-device={group.host.id}>
       <div>
-        <span className={`dot dot-${TONE[stream.display]}`} aria-hidden /> {group.host.id}
+        <span className={`dot dot-${TONE[stream.display]}`} role="img" aria-label={stream.label} />{" "}
+        {group.host.id}
       </div>
       <div
         className={stream.display === "down" ? "error small" : "muted small"}
@@ -83,7 +84,7 @@ export function CameraCard({ group }: { group: CameraGroup }) {
             <li key={`${d.deviceId}:${d.mediaId ?? d.atMs}`} data-testid="detection">
               <Snapshot d={d} />
               <div className="small">
-                {d.label} ({d.confidencePercent}%) · {new Date(d.atMs).toLocaleTimeString()}
+                {d.label} ({d.confidencePercent}%) · {clock(d.atMs)}
                 {d.mediaId && d.hasClip && (
                   <>
                     {" "}

@@ -6,6 +6,7 @@ import {
   StateResponseSchema,
 } from "@talos/contracts/talos/api/v1/api_pb";
 import { HealthStatus } from "@talos/contracts/talos/v1/health_pb";
+import { CommandStatus } from "@talos/contracts/talos/v1/command_pb";
 import { JournalEntrySchema } from "@talos/contracts/talos/v1/journal_pb";
 import { PropertySchema } from "@talos/contracts/talos/v1/property_pb";
 import {
@@ -16,6 +17,16 @@ import {
   portalShowsLocked,
   bounds,
   describeEntry,
+  commandName,
+  clock,
+  currentHealth,
+  commandRing,
+  timelineMarks,
+  timelineWindow,
+  clusterMarks,
+  worstTone,
+  tabFromHash,
+  tabHash,
   deviceHealth,
   diagnosticLabel,
   deviceTone,
@@ -588,4 +599,178 @@ describe("cameras (ADR 0020)", () => {
     expect(out[1]).toMatchObject({ mediaId: "e1", hasSnapshot: true, confidencePercent: 87 });
     expect(out[0]!.mediaId).toBeUndefined();
   });
+});
+
+test("a command a rule made is named by its rule, not its full id", () => {
+  expect(commandName("cmd:backyard_motion_warning@1:node-07:1797004199:2:0")).toBe(
+    "backyard_motion_warning",
+  );
+  expect(commandName("op-3f9a2c")).toBe("op-3f9a2c");
+});
+
+test("clock times are 24-hour, to the second", () => {
+  const ms = new Date(2026, 11, 11, 19, 5, 9).getTime();
+  expect(clock(ms)).toBe("19:05:09");
+});
+
+test("the hub's device health counts only while it is current, never the last good answer", () => {
+  const polled = new Map([["node-07", { status: HealthStatus.HEALTHY }]]);
+  expect(currentHealth({ byDevice: polled, ok: true }, false).get("node-07")?.status).toBe(
+    HealthStatus.HEALTHY,
+  );
+  // The last read failed: nothing is known about any device's health.
+  expect(currentHealth({ byDevice: polled, ok: false }, false).size).toBe(0);
+  // The hub's state is out of date (connection lost): the same.
+  expect(currentHealth({ byDevice: polled, ok: true }, true).size).toBe(0);
+});
+
+test("the open page is in the address, so a reload or a shared link keeps it", () => {
+  expect(tabFromHash("#/simulation")).toBe("Simulation");
+  expect(tabFromHash("#/configure")).toBe("Configure");
+  expect(tabHash("Engineering")).toBe("#/engineering");
+  // Anything else is the live view.
+  expect(tabFromHash("")).toBe("Live");
+  expect(tabFromHash("#/nope")).toBe("Live");
+});
+
+describe("marks on the plan", () => {
+  const NOW = 1_800_000_600_000;
+  const cmd = (id: string, device: string, ageMs: number, outcome: CommandOutcome) => ({
+    command: {
+      id,
+      operation: "audio.speak",
+      target: { deviceId: device, capabilityId: "audio.output" },
+      createdAtUnixMs: BigInt(NOW - ageMs),
+    },
+    outcome,
+  });
+
+  test("a device's ring is its latest recent command, and only verified is good", () => {
+    const st = state({
+      commands: [
+        cmd("cmd:a@1", "patio_speaker", 60_000, CommandOutcome.VERIFIED),
+        cmd("cmd:b@2", "patio_speaker", 10_000, CommandOutcome.UNVERIFIED),
+        cmd("cmd:c@3", "cam_patio_video", 20_000, CommandOutcome.PENDING),
+        cmd("cmd:d@4", "lock-3", 30 * 60_000, CommandOutcome.VERIFIED),
+      ],
+    });
+    expect(commandRing(st, "patio_speaker", NOW)?.tone).toBe("warn");
+    expect(commandRing(st, "cam_patio_video", NOW)?.tone).toBe("pending");
+    // Too old to matter now: no ring.
+    expect(commandRing(st, "lock-3", NOW)).toBeUndefined();
+    expect(commandRing(st, "node-07", NOW)).toBeUndefined();
+    expect(commandRing(undefined, "patio_speaker", NOW)).toBeUndefined();
+  });
+
+  test("the timeline keeps what matters in the last ten minutes, placed by time", () => {
+    const obs = (seq: number, ageMs: number, type: string, device = "node-12") =>
+      create(JournalEntrySchema, {
+        journalSeq: BigInt(seq),
+        receivedAtUnixMs: BigInt(NOW - ageMs),
+        event: {
+          case: "observation",
+          value: { envelope: { eventType: type, source: { deviceId: device } } },
+        },
+      });
+    const verified = create(JournalEntrySchema, {
+      journalSeq: 6n,
+      receivedAtUnixMs: BigInt(NOW - 1_000),
+      event: {
+        case: "commandTransition",
+        value: { commandId: "cmd:warn@1", to: CommandStatus.VERIFIED },
+      },
+    });
+    const dispatched = create(JournalEntrySchema, {
+      journalSeq: 7n,
+      receivedAtUnixMs: BigInt(NOW - 2_000),
+      event: {
+        case: "commandTransition",
+        value: { commandId: "cmd:warn@1", to: CommandStatus.DISPATCHED },
+      },
+    });
+    const st = state({
+      commands: [cmd("cmd:warn@1", "patio_speaker", 3_000, CommandOutcome.VERIFIED)],
+    });
+    const marks = timelineMarks(
+      [
+        obs(1, 11 * 60_000, "motion.detected"),
+        obs(2, 5 * 60_000, "motion.detected", "node-07"),
+        obs(3, 4 * 60_000, "device.heartbeat"),
+        obs(4, 3 * 60_000, "tamper.opened"),
+        obs(5, 0, "tamper.closed"),
+        verified,
+        dispatched,
+      ],
+      st,
+      NOW,
+    );
+    expect(marks.map((m) => [m.seq, m.tone])).toEqual([
+      ["2", "motion"],
+      ["4", "bad"],
+      ["7", "pending"],
+      ["6", "good"],
+      ["5", "note"],
+    ]);
+    expect(marks[0]!.x).toBeCloseTo(0.5);
+    expect(marks[0]!.deviceId).toBe("node-07");
+    expect(marks.at(-1)!.x).toBe(1);
+    // A command's mark belongs to the device the command was for.
+    expect(marks.find((m) => m.seq === "6")!.deviceId).toBe("patio_speaker");
+    expect(marks.find((m) => m.seq === "4")!.text).toContain("tamper.opened from node-12");
+  });
+});
+
+test("the timeline's span is the shortest step that holds the last hour's events", () => {
+  const NOW = 1_800_000_000_000;
+  const at = (ageMs: number, seq = 1) =>
+    create(JournalEntrySchema, {
+      journalSeq: BigInt(seq),
+      receivedAtUnixMs: BigInt(NOW - ageMs),
+      event: {
+        case: "observation",
+        value: { envelope: { eventType: "motion.detected", source: { deviceId: "node-07" } } },
+      },
+    });
+  expect(timelineWindow([], undefined, NOW)).toBe(2 * 60_000);
+  expect(timelineWindow([at(30_000)], undefined, NOW)).toBe(2 * 60_000);
+  expect(timelineWindow([at(6 * 60_000), at(1_000, 2)], undefined, NOW)).toBe(10 * 60_000);
+  expect(timelineWindow([at(45 * 60_000)], undefined, NOW)).toBe(60 * 60_000);
+  // Older than an hour does not stretch it.
+  expect(timelineWindow([at(3 * 3600_000)], undefined, NOW)).toBe(2 * 60_000);
+});
+
+test("marks closer than a target merge into one, its most serious tone, with every event's words", () => {
+  const m = (seq: string, x: number, tone: "note" | "bad" | "good", deviceId?: string) => ({
+    seq,
+    atMs: 0,
+    x,
+    tone,
+    text: `event ${seq}`,
+    deviceId,
+  });
+  const groups = clusterMarks(
+    [
+      m("1", 0.1, "note"),
+      m("2", 0.105, "bad", "node-12"),
+      m("3", 0.11, "good"),
+      m("4", 0.5, "note"),
+    ],
+    50,
+  );
+  expect(groups).toHaveLength(2);
+  expect(groups[0]!.tone).toBe("bad");
+  expect(groups[0]!.texts).toEqual(["event 1", "event 2", "event 3"]);
+  // Clicking the group opens the device of its most serious mark.
+  expect(groups[0]!.deviceId).toBe("node-12");
+  expect(groups[1]!.x).toBeCloseTo(0.5, 1);
+  // Groups are a whole bucket apart, so their targets never overlap.
+  expect(groups[1]!.x - groups[0]!.x).toBeGreaterThanOrEqual(1 / 50);
+});
+
+test("a camera's dot shows the worse of the camera and its recorder, never the calmer", () => {
+  expect(worstTone("fresh", "fault")).toBe("fault");
+  expect(worstTone("stale", "fresh")).toBe("stale");
+  expect(worstTone("unknown", "stale")).toBe("unknown");
+  expect(worstTone("maintenance", "fresh")).toBe("maintenance");
+  expect(worstTone("fresh", "fresh")).toBe("fresh");
 });

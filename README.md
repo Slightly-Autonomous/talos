@@ -9,6 +9,8 @@ An open-source, **local-first spatial security and automation platform** for hou
 
 > **Status: Phase 8 started (hardware bring-up prep).** Contracts, domain core, an L1 twin (29 scenarios), `talos_hub` (SQLite journal, HTTP API with live events, token auth, optional Supabase copy, Docker/Railway deploys), and a website with live floor plan, replay, engineering, simulation, plus layout and rule editors over versioned, journaled configuration, backed by browser E2E; portable device firmware (drivers, debounce, retry, power admission, A/B OTA) tested on a register-level virtual board against the real hub, and compiled for ESP32-H2 in CI; CoAP device ingress with HMAC-authenticated frames, Ed25519-signed OTA campaigns delivered end to end to virtual nodes, device health projection, metrics and an optional Prometheus/Grafana profile; Supabase sign-in, an MCP server for AI assistants (policy-capped, no unlock/disarm), a webhook notifier and a Frigate NVR connector; a dev-kit bring-up guide, HIL test suite and manufacturing release checklist ready for the first real hardware. Nothing has run on real hardware or a real Thread network yet, and wireless updates work only on virtual nodes: real boards refuse them (ADR 0021). See [roadmap](#roadmap). Everything is experimental and is not a certified alarm or life-safety system.
 
+![The live view during a simulated backyard intrusion: the floor plan centred, the backyard zone lit, a green ring on the patio speaker for its verified warning, and the last minutes as marks on a timeline](docs/walkthrough/04-live-intrusion-verified-warning.png)
+
 ## Quick start
 
 Prerequisites: [bazelisk](https://github.com/bazelbuild/bazelisk), a C++20 compiler (Apple clang 17 / GCC 13+), Node ≥ 20.19 and pnpm 10.
@@ -52,6 +54,54 @@ pnpm -C web e2e                     # browser E2E: boots hub + devsim + web itse
 ```bash
 bazel run //simulation/runner:talos_sim -- $PWD/simulation/scenarios/scenarios/backyard_intrusion_at_2am.yaml --root $PWD/simulation/scenarios
 ```
+
+## The website
+
+The website is a pure client of the hub: it shows what the hub reports, and nothing is shown as true unless
+the hub's own data says so.
+- Only a **verified** command is shown as a success. A device that acknowledged but was never seen to act
+  stays **unverified**.
+- Missing or stale data shows as **unknown**, never as fine. If the hub goes away, every reading turns unknown
+  at once.
+- Zones are shaded as regions. A motion sensor cannot say where in a zone someone is, so the site never draws
+  a track.
+
+The live view is the floor plan and little else:
+- **Zones** shade with motion.
+- **Dots** are devices, coloured by health.
+- **Rings** around dots are each device's latest command: green only when verified.
+- **Marks** along the timeline are the last minutes of events.
+
+Pointing at anything says what it is. Clicking a device opens its details: sensors, enclosure, maintenance,
+commands and, for a camera, its stream and snapshots.
+
+| | |
+|---|---|
+| ![A speaker that acknowledged the warning but never played it: a dashed amber ring, its tip, and its details opened beside the plan](docs/walkthrough/07-live-unverified-speaker.png) | ![Replay at the end of the day, with a heat map of where motion was](docs/walkthrough/09-replay-end-with-heatmap.png) |
+| Click a device for its details. A speaker that answers but never plays stays **unverified**. | **Replay**: the property at any moment, with a heat map of activity. |
+| ![The rule editor previewing what a rule would have done against recorded history](docs/walkthrough/11-configure-rule-editor-preview.png) | ![The simulator: virtual devices, their state and faults that can be switched on](docs/walkthrough/03-simulation-panel.png) |
+| **Rules** are previewed against recorded history before they are saved. | **Simulation**: virtual devices over the same device API real nodes use, with faults on demand. |
+
+Every screen is in [`docs/walkthrough/`](docs/walkthrough/). `pnpm -C web walkthrough` regenerates them
+against a real hub and the virtual devices.
+
+**Style.** [`web/style.yaml`](web/style.yaml) is the one place the look is written down:
+- a near-black ground, Inter and JetBrains Mono, white as the only accent;
+- colour only for a verdict (pass, fail, warning);
+- the type, spacing and radius scales.
+
+**Checking the UI.** `pnpm -C web sweep` runs [watchingeye](https://github.com/coleonguard/watchingeye) over a
+real hub, devsim and the built site, in five states: quiet, intrusion, silent speaker, door open and hub gone.
+
+It checks every screen for:
+- text that overlaps or is clipped;
+- WCAG 2.2 and keyboard focus;
+- colours and sizes outside `style.yaml`;
+- a reload or undo that loses a change;
+- any success shown that the hub's data does not back.
+
+Findings and replay specs go to `web/.ui-sweep/`. A real bug gets a test in this repository. A false alarm gets
+fixed in watchingeye, with a self-test.
 
 ## Repository map
 | Path | What |

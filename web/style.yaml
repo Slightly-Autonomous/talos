@@ -1,0 +1,43 @@
+# Talos web's style: the one place it is written down. The UI sweep (watchingeye, web/sweep) checks every
+# screen against it: colours, type, spacing and corner radii. Agents building UI read it before writing CSS;
+# to change the style, change this file first, then src/index.css.
+name: Talos
+colors:
+  ground: "#08090A"
+  # Raised panels, hairlines and edges, the solid (white) button, faint marks.
+  surfaces:
+    [
+      "#0B0C0D",
+      "#0E0F11",
+      "#121417",
+      "#16181B",
+      "#1B1D20",
+      "#26292D",
+      "#3A3E44",
+      "#5A5F66",
+      "#ECECEC",
+    ]
+  # Text, secondary, labels, faint.
+  text: ["#ECECEC", "#9A9EA5", "#7D828A", "#5A5F66"]
+  # White is the only accent for interaction and for motion. Colour means a verdict: a verified command,
+  # a closed or open door, a healthy or faulted device.
+  accents:
+    pass: "#7ACB98"
+    fail: "#E5675F"
+    warn: "#D9B76E"
+  forbidden: [purple, orange, pink]
+type:
+  families: [Inter, JetBrains Mono]
+  sizes: [10, 11, 12, 13, 15, 20]
+  weights: [400, 500, 600]
+# Padding, margin and gap in px (0 is always allowed).
+space: [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48]
+# 999 is a pill (any radius from 100px).
+radii: [2, 4, 6, 8, 10, 999]
+tips:
+  attr: title
+principles:
+  - Minimal and dark. White is the only accent; no purple, clay or orange.
+  - Only VERIFIED renders as success. Missing or stale data shows as unknown, never as clear (ADR 0011).
+  - Zones are shaded by region, never with invented XY tracks; motion is white, its strength is how recent.
+  - Ids, times and payloads are monospace; labels are small capitals; everything else is Inter.

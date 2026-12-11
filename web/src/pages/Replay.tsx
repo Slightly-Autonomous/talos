@@ -6,7 +6,7 @@ import type { Property } from "@talos/contracts/talos/v1/property_pb";
 import { FloorPlan } from "../components/FloorPlan";
 import { CommandList } from "../components/CommandList";
 import { useHub } from "../hub/HubProvider";
-import { armLabel, describeEntry, motionHeat } from "../model/view";
+import { armLabel, clock, describeEntry, motionHeat } from "../model/view";
 
 const SPEEDS = [1, 4, 16, 64];
 
@@ -132,11 +132,16 @@ export function Replay() {
         </section>
         <section className="panel">
           <h3>Events up to this time</h3>
-          <ol className="events" data-testid="replay-events">
+          <ol
+            className="events"
+            tabIndex={0}
+            aria-label="Events up to this time"
+            data-testid="replay-events"
+          >
             {visible.map((e) => (
               <li key={String(e.journalSeq)}>
-                <time>{new Date(Number(e.receivedAtUnixMs)).toLocaleTimeString()}</time>{" "}
-                {describeEntry(e)}
+                <time>{clock(e.receivedAtUnixMs)}</time>
+                <span>{describeEntry(e)}</span>
               </li>
             ))}
           </ol>

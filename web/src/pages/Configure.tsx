@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { clone, create } from "@bufbuild/protobuf";
 import { HubError } from "@talos/contracts/client";
 import type { RulePreviewResponse } from "@talos/contracts/talos/api/v1/api_pb";
+import { clock } from "../model/view";
 import {
   PointSchema,
   PropertySchema,
@@ -276,7 +277,12 @@ function LayoutEditor() {
           {diff.length === 0 ? (
             <p className="muted">No changes.</p>
           ) : (
-            <ul className="events" data-testid="layout-diff">
+            <ul
+              className="events"
+              tabIndex={0}
+              aria-label="Pending changes"
+              data-testid="layout-diff"
+            >
               {diff.map((d) => (
                 <li key={d}>{d}</li>
               ))}
@@ -560,11 +566,13 @@ function RuleEditor() {
                 {preview.matches.length === 1 ? "" : "s"} (of {preview.evaluatedObservations}{" "}
                 observations)
               </p>
-              <ol className="events">
+              <ol className="events" tabIndex={0} aria-label="What this rule would have done">
                 {preview.matches.slice(-20).map((m) => (
                   <li key={String(m.journalSeq)}>
-                    <time>{new Date(Number(m.receivedAtUnixMs)).toLocaleTimeString()}</time>{" "}
-                    {m.eventType} from {m.deviceId}
+                    <time>{clock(m.receivedAtUnixMs)}</time>
+                    <span>
+                      {m.eventType} from {m.deviceId}
+                    </span>
                   </li>
                 ))}
               </ol>

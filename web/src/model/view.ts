@@ -12,6 +12,7 @@ import {
   Freshness,
   StateResponseSchema,
 } from "@talos/contracts/talos/api/v1/api_pb";
+import { CommandStatus } from "@talos/contracts/talos/v1/command_pb";
 import { HealthStatus } from "@talos/contracts/talos/v1/health_pb";
 import type { JournalEntry } from "@talos/contracts/talos/v1/journal_pb";
 import type { Device, Property, Point } from "@talos/contracts/talos/v1/property_pb";
@@ -428,6 +429,20 @@ export function motionHeat(
   return heat;
 }
 
+/** A local time of day, 24-hour, to the second: how every list in the app shows when something happened. */
+export function clock(ms: number | bigint): string {
+  const d = new Date(Number(ms));
+  return [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+
+/** A command's name for people: a rule's command (cmd:<rule>@<version>:…) by its rule, others by their id. */
+export function commandName(id: string): string {
+  const m = /^cmd:([^@]+)@/.exec(id);
+  return m ? m[1]! : id;
+}
+
 export function describeEntry(e: JournalEntry): string {
   switch (e.event.case) {
     case "observation": {
@@ -437,7 +452,7 @@ export function describeEntry(e: JournalEntry): string {
     case "commandTransition": {
       const t = e.event.value;
       const status = commandStatusName(t.to);
-      return `command ${t.commandId} → ${status}${t.reason ? ` (${t.reason})` : ""}${t.late ? " [late]" : ""}`;
+      return `${commandName(t.commandId)} → ${status}${t.reason ? ` (${t.reason})` : ""}${t.late ? " [late]" : ""}`;
     }
     case "armModeChanged":
       return `${armLabel(e.event.value.mode)} by ${e.event.value.principalId}`;
@@ -446,7 +461,7 @@ export function describeEntry(e: JournalEntry): string {
     case "maintenanceChanged": {
       const m = e.event.value;
       return m.untilUnixMs !== undefined
-        ? `maintenance of ${m.deviceId} by ${m.principalId} until ${new Date(Number(m.untilUnixMs)).toLocaleTimeString()}`
+        ? `maintenance of ${m.deviceId} by ${m.principalId} until ${clock(m.untilUnixMs)}`
         : `maintenance of ${m.deviceId} ${m.reason} (${m.principalId})`;
     }
     case "alarmSuppressed":
@@ -694,4 +709,175 @@ export function recentDetections(
     });
   }
   return out;
+}
+
+// The hub's device health projection (ADR 0014), only while it is current. After a failed read, or while
+// the hub's state is out of date, there is none: devices fall back to their (aged) capabilities and read as
+// unknown, never as the last good answer.
+export function currentHealth<H>(
+  polled: { byDevice: Map<string, H>; ok: boolean },
+  stateStale: boolean,
+): Map<string, H> {
+  return polled.ok && !stateStale ? polled.byDevice : new Map();
+}
+
+// The site's pages, and where each lives in the address (#/simulation), so a reload or a shared link keeps it.
+export const TABS = ["Live", "Replay", "Configure", "Engineering", "Simulation"] as const;
+export type Tab = (typeof TABS)[number];
+
+export function tabHash(tab: Tab): string {
+  return `#/${tab.toLowerCase()}`;
+}
+
+export function tabFromHash(hash: string): Tab {
+  return TABS.find((t) => tabHash(t) === hash.toLowerCase()) ?? "Live";
+}
+
+// A ring around a device's dot: its latest command in the last few minutes. Only a verified command is
+// good; an unverified or unknown result is a warning, never success (ADR 0004).
+export type RingTone = "good" | "warn" | "bad" | "pending";
+export const RING_WINDOW_MS = 5 * 60_000;
+
+export function commandRing(
+  state: StateResponse | undefined,
+  deviceId: string,
+  nowMs: number,
+  windowMs = RING_WINDOW_MS,
+): { tone: RingTone; command: CommandView } | undefined {
+  const c = sortedCommands(state).find((c) => c.command?.target?.deviceId === deviceId);
+  if (!c || nowMs - Number(c.command?.createdAtUnixMs ?? 0n) > windowMs) return undefined;
+  const t = outcomeBadge(c.outcome).tone;
+  return { tone: t === "neutral" ? "pending" : t, command: c };
+}
+
+// The event timeline under the plan: one mark per thing worth seeing in the window, placed by time (x from
+// 0, the start of the window, to 1, now). Routine reports (heartbeats, stream status) and a command's
+// in-between steps are left out; the words are kept for hover and for screen readers.
+export type MarkTone = "good" | "warn" | "bad" | "pending" | "motion" | "arm" | "note";
+export interface TimelineMark {
+  seq: string;
+  atMs: number;
+  x: number;
+  tone: MarkTone;
+  text: string;
+  deviceId?: string;
+}
+export const TIMELINE_WINDOW_MS = 10 * 60_000;
+const ROUTINE = /heartbeat|stream_status|diagnostic/;
+
+function markTone(e: JournalEntry): MarkTone | undefined {
+  switch (e.event.case) {
+    case "observation": {
+      const type = e.event.value.envelope?.eventType ?? "";
+      if (ROUTINE.test(type)) return undefined;
+      if (type === "tamper.opened") return "bad";
+      if (type === "motion.detected") return "motion";
+      return "note";
+    }
+    case "commandTransition":
+      switch (e.event.value.to) {
+        case CommandStatus.DISPATCHED:
+          return "pending";
+        case CommandStatus.VERIFIED:
+          return "good";
+        case CommandStatus.COMPLETED_UNVERIFIED:
+        case CommandStatus.UNKNOWN_RESULT:
+          return "warn";
+        case CommandStatus.DENIED:
+        case CommandStatus.REJECTED:
+        case CommandStatus.EXPIRED:
+          return "bad";
+        default:
+          return undefined;
+      }
+    case "armModeChanged":
+      return "arm";
+    default:
+      return "note";
+  }
+}
+
+export function timelineMarks(
+  entries: JournalEntry[],
+  state: StateResponse | undefined,
+  nowMs: number,
+  windowMs = TIMELINE_WINDOW_MS,
+): TimelineMark[] {
+  const from = nowMs - windowMs;
+  const target = new Map(
+    (state?.commands ?? []).map((c) => [c.command?.id ?? "", c.command?.target?.deviceId]),
+  );
+  const out: TimelineMark[] = [];
+  for (const e of entries) {
+    const at = Number(e.receivedAtUnixMs);
+    if (at < from) continue;
+    const tone = markTone(e);
+    if (!tone) continue;
+    const deviceId =
+      e.event.case === "observation"
+        ? e.event.value.envelope?.source?.deviceId
+        : e.event.case === "commandTransition"
+          ? target.get(e.event.value.commandId)
+          : undefined;
+    out.push({
+      seq: String(e.journalSeq),
+      atMs: at,
+      x: Math.min(1, Math.max(0, (at - from) / windowMs)),
+      tone,
+      text: `${clock(at)} ${describeEntry(e)}`,
+      deviceId,
+    });
+  }
+  return out.sort((a, b) => a.atMs - b.atMs);
+}
+
+// How far back the timeline reaches: the shortest of these steps that holds every mark of the last hour.
+export const TIMELINE_STEPS_MS = [2, 10, 30, 60].map((m) => m * 60_000);
+
+export function timelineWindow(
+  entries: JournalEntry[],
+  state: StateResponse | undefined,
+  nowMs: number,
+): number {
+  const hour = timelineMarks(entries, state, nowMs, TIMELINE_STEPS_MS.at(-1)!);
+  const oldest = hour.length ? nowMs - hour[0]!.atMs : 0;
+  return TIMELINE_STEPS_MS.find((w) => w >= oldest) ?? TIMELINE_STEPS_MS.at(-1)!;
+}
+
+// Timeline marks that would sit closer than one target (a bucket of the line) become one: its tone the most
+// serious of them, its words all of theirs, and a click on it opens the device of the most serious one.
+const MARK_RANK: MarkTone[] = ["bad", "warn", "good", "pending", "arm", "motion", "note"];
+export interface MarkGroup {
+  key: string;
+  x: number;
+  tone: MarkTone;
+  texts: string[];
+  deviceId?: string;
+}
+
+export function clusterMarks(marks: TimelineMark[], buckets: number): MarkGroup[] {
+  const byBucket = new Map<number, TimelineMark[]>();
+  for (const m of marks) {
+    const b = Math.min(buckets - 1, Math.floor(m.x * buckets));
+    byBucket.set(b, [...(byBucket.get(b) ?? []), m]);
+  }
+  return [...byBucket.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([b, ms]) => {
+      const top = [...ms].sort((p, q) => MARK_RANK.indexOf(p.tone) - MARK_RANK.indexOf(q.tone))[0]!;
+      return {
+        key: ms.map((m) => m.seq).join("-"),
+        x: (b + 0.5) / buckets,
+        tone: top.tone,
+        texts: ms.map((m) => m.text),
+        deviceId: top.deviceId ?? ms.find((m) => m.deviceId)?.deviceId,
+      };
+    });
+}
+
+// Of two tones, the one that says less is fine: a fault over anything, missing or stale data over
+// maintenance, and only both fresh reads as fresh (ADR 0011).
+const TONE_RANK: HealthTone[] = ["fault", "unknown", "stale", "maintenance", "fresh"];
+export function worstTone(a: HealthTone, b: HealthTone): HealthTone {
+  return TONE_RANK.indexOf(a) <= TONE_RANK.indexOf(b) ? a : b;
 }

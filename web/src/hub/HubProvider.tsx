@@ -130,6 +130,9 @@ export function HubProvider({ client, children }: { client: HubClient; children:
           }
         } catch (e) {
           if (stopped) return;
+          // The live connection is gone: what the page last heard may no longer be true, so it shows as
+          // unknown until a state read succeeds again.
+          setReachable(false);
           setStatus("reconnecting");
           setError(e instanceof Error ? e.message : String(e));
           await new Promise((r) => setTimeout(r, 2000));

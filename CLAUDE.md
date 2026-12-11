@@ -8,6 +8,7 @@ Read `docs/architecture/overview.md` and the ADRs in `docs/decisions/` before ch
 - `bazel run //server:talos_hub -- --config $PWD/deploy/config/hub.dev.yaml`: local hub with dev tokens.
 - `pnpm --filter @talos/devsim start` + `pnpm -C web dev`: website with virtual devices (token `dev-owner-token`).
 - `pnpm -C web e2e`: Playwright E2E (needs `bazel build //server:talos_hub` first; boots hub + devsim + web).
+- `pnpm -C web walkthrough`: regenerate `docs/walkthrough/` screenshots. `pnpm -C web sweep`: watchingeye UI sweep against `web/style.yaml` (same hub build; uses ports 8080/8090/4173, so not alongside e2e).
 - `bazel test //firmware/...`: portable firmware on the virtual board (+ real hub integration). ESP32-H2 build: `cd firmware/esp_idf && idf.py set-target esp32h2 build` (CI does this in `espressif/idf`).
 - `pnpm proto:lint`: buf lint. CI also runs `buf breaking` against `main`.
 - Format C++ with clang-format 21 (`.clang-format`). Format web with `pnpm -C web format`.

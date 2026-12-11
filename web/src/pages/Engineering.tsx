@@ -6,7 +6,7 @@ import { toJson } from "@bufbuild/protobuf";
 import { Freshness } from "@talos/contracts/talos/api/v1/api_pb";
 import { JournalEntrySchema } from "@talos/contracts/talos/v1/journal_pb";
 import { useHub } from "../hub/HubProvider";
-import { capabilityLabel, describeEntry, diagnosticLabel } from "../model/view";
+import { capabilityLabel, clock, describeEntry, diagnosticLabel } from "../model/view";
 
 const FRESH = {
   [Freshness.FRESH]: "fresh",
@@ -59,7 +59,7 @@ export function Engineering() {
                 <td>{c.ref?.capabilityId}</td>
                 <td>{capabilityLabel(c)}</td>
                 <td className={`fresh-${FRESH[c.freshness]}`}>{FRESH[c.freshness]}</td>
-                <td>{new Date(Number(c.receivedAtUnixMs)).toLocaleTimeString()}</td>
+                <td>{clock(c.receivedAtUnixMs)}</td>
                 <td>{String(c.journalSeq)}</td>
               </tr>
             ))}
@@ -93,7 +93,7 @@ export function Engineering() {
             <tbody>
               {[...diag].reverse().map((d) => (
                 <tr key={d.correlationId}>
-                  <td>{new Date(Number(d.atUnixMs)).toLocaleTimeString()}</td>
+                  <td>{clock(d.atUnixMs)}</td>
                   <td>{d.kind}</td>
                   <td>
                     {d.unit ? `${String(d.value)} ${d.unit}` : diagnosticLabel(d.kind, d.value)}
@@ -130,7 +130,7 @@ export function Engineering() {
                   >
                     <td>{key}</td>
                     <td>
-                      {new Date(Number(e.receivedAtUnixMs)).toLocaleTimeString()}
+                      {clock(e.receivedAtUnixMs)}
                       {e.clockRegressed ? " ⚠ clock" : ""}
                     </td>
                     <td>

@@ -34,7 +34,7 @@ export function Connect({ onConnected }: { onConnected: (c: HubClient, url: stri
     <main className="connect">
       <h1>Talos</h1>
       <p className="muted">
-        Connect to your property hub. The hub is the authority; this page is a client.
+        Connect to your property hub. The hub decides; this page only shows what it reports.
       </p>
       <form onSubmit={submit}>
         <label>
