@@ -4,61 +4,42 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { startProcess, type App, type Truth } from "watchingeye";
+import { portsFree, startProcess, type App, type Truth } from "watchingeye";
 
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const HUB = "http://127.0.0.1:8080";
 export const DEVSIM = "http://127.0.0.1:8090";
 /** The development owner token (deploy/README.md). The dev config holds only its hash. */
 export const TOKEN = "dev-owner-token";
+/** The hub's CoAP port (deploy/config/hub.dev.yaml): UDP, so only watchingeye's port check sees it held. */
+const COAP_UDP = 5683;
 
 export type Talos = App & {
   /** Stop the hub, so the page loses its source of truth. */
   stopHub(): Promise<void>;
+  /** A fresh hub journal and the virtual devices as they booted: watchingeye's reset between replays. */
+  reset(): Promise<void>;
 };
 
-/** Until nothing answers on these ports: the last scenario's servers may still be letting go of them. */
-async function portsFree(urls: string[], limitMs = 15_000): Promise<void> {
-  const t0 = Date.now();
-  for (;;) {
-    const busy = await Promise.all(
-      urls.map((u) =>
-        fetch(u, { signal: AbortSignal.timeout(1000) }).then(
-          () => true,
-          () => false,
-        ),
-      ),
-    );
-    if (!busy.some(Boolean)) return;
-    if (Date.now() - t0 > limitMs)
-      throw new Error(`still in use: ${urls.filter((_, i) => busy[i]).join(", ")}`);
-    await new Promise((r) => setTimeout(r, 200));
-  }
+/** The hub binary on a fresh journal. watchingeye waits for its TCP and UDP ports and retries a hub that exits at once. */
+function startHub(): Promise<App> {
+  const journal = join(mkdtempSync(join(tmpdir(), "talos-sweep-")), "journal.db");
+  return startProcess({
+    command: process.env.TALOS_HUB_BIN ?? join(ROOT, "bazel-bin/server/talos_hub"),
+    args: ["--config", join(ROOT, "deploy/config/hub.dev.yaml")],
+    port: 8080,
+    udp: [COAP_UDP],
+    retries: 4,
+    ready: "/v1/health",
+    env: { TALOS_SQLITE_PATH: journal, TALOS_FRIGATE_URL: DEVSIM },
+  });
 }
 
 export async function startTalos(): Promise<Talos> {
   const port = 4173;
-  await portsFree([HUB, DEVSIM, `http://127.0.0.1:${port}`]);
-  const journal = join(mkdtempSync(join(tmpdir(), "talos-sweep-")), "journal.db");
-  const hubBin = process.env.TALOS_HUB_BIN ?? join(ROOT, "bazel-bin/server/talos_hub");
-  // The last scenario's hub may still hold its CoAP UDP port (which portsFree cannot see) for a moment
-  // after its HTTP port is gone: a hub that exits at once is tried again.
-  const startHub = () =>
-    startProcess({
-      command: hubBin,
-      args: ["--config", join(ROOT, "deploy/config/hub.dev.yaml")],
-      port: 8080,
-      ready: "/v1/health",
-      env: { TALOS_SQLITE_PATH: journal, TALOS_FRIGATE_URL: DEVSIM },
-    });
-  let hub: App | undefined;
-  for (let i = 0; !hub; i++) {
-    hub = await startHub().catch(async (e: unknown) => {
-      if (i >= 4 || !/exited with code/.test(String(e))) throw e;
-      await new Promise((r) => setTimeout(r, 1000));
-      return undefined;
-    });
-  }
+  if (!(await portsFree([8080, 8090, port], [COAP_UDP])))
+    throw new Error("ports 8080, 8090, 4173 or UDP 5683 still in use (an e2e run or dev server?)");
+  let hub = await startHub();
   // tsx directly, not through pnpm: pnpm exits on SIGTERM before its child lets go of the port.
   const devsim = await startProcess({
     command: join(ROOT, "tools/devsim/node_modules/.bin/tsx"),
@@ -95,6 +76,16 @@ export async function startTalos(): Promise<Talos> {
     url: `http://localhost:${port}`,
     stopHub: () => hub.close(),
     kill: () => hub.close(),
+    reset: async () => {
+      await hub.close();
+      hub = await startHub();
+      const r = await fetch(`${DEVSIM}/__eye/reset`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      if (!r.ok) throw new Error(`devsim reset: ${r.status}`);
+    },
     close: async () => {
       await Promise.all([web.close(), devsim.close(), hub.close()]);
     },
@@ -134,28 +125,63 @@ type StateJson = {
     freshness?: string;
     value?: { streamStatus?: { up?: boolean } };
   }[];
+  commands?: {
+    command?: { target?: { deviceId?: string }; createdAtUnixMs?: string };
+    outcome?: string;
+  }[];
 };
+type PropertyJson = { devices?: { id: string; hostDeviceId?: string }[] };
+
+const HEALTH: Record<string, string> = {
+  HEALTH_STATUS_HEALTHY: "pass",
+  HEALTH_STATUS_DEGRADED: "warn",
+  HEALTH_STATUS_LOW_POWER: "warn",
+  HEALTH_STATUS_FAULTED: "fail",
+};
+const OUTCOME: Record<string, string> = {
+  COMMAND_OUTCOME_VERIFIED: "pass",
+  COMMAND_OUTCOME_UNVERIFIED: "warn",
+  COMMAND_OUTCOME_UNKNOWN: "warn",
+  COMMAND_OUTCOME_FAILED: "fail",
+};
+const RANK: Record<string, number> = { fail: 0, unknown: 1, warn: 2, pass: 3 };
 
 /**
- * What the hub itself says, per device (the page marks each device row and camera with data-device): its health
- * projection ("healthy") and, for a camera, whether its stream is up and fresh ("streaming"). When the hub cannot
- * be reached this throws a connection error, and watchingeye then treats every pass mark on screen as unbacked.
+ * What the hub itself says, per device (the page marks each device dot, row and camera with data-device, and
+ * each mark with data-eye-check): its health ("health"), its latest command's outcome ("command"), and for a
+ * camera whether its stream is up and fresh ("stream"). A recorder view drawn for its camera shows the worse of
+ * the two, so its health here is the worse of the two too. When the hub cannot be reached this throws a
+ * connection error, and watchingeye then treats every pass mark on screen as unbacked.
  */
 export async function truthOf(): Promise<Truth> {
-  const [health, state] = (await Promise.all([read("/v1/health/devices"), read("/v1/state")])) as [
-    HealthJson,
-    StateJson,
-  ];
+  const [health, state, property] = (await Promise.all([
+    read("/v1/health/devices"),
+    read("/v1/state"),
+    read("/v1/property"),
+  ])) as [HealthJson, StateJson, PropertyJson];
   const out: Truth = {};
-  for (const d of health.devices ?? []) {
-    const verdict =
-      d.status === "HEALTH_STATUS_HEALTHY"
-        ? "pass"
-        : d.status === "HEALTH_STATUS_FAULTED" || d.status === "HEALTH_STATUS_OFFLINE"
-          ? "fail"
-          : "unknown";
-    out[d.deviceId] = { health: { verdict, stale: false, title: "healthy" } };
+  const healthOf = new Map(
+    (health.devices ?? []).map((d) => [d.deviceId, HEALTH[d.status ?? ""] ?? "unknown"]),
+  );
+  const hostOf = new Map((property.devices ?? []).map((d) => [d.id, d.hostDeviceId]));
+  for (const [id, own] of healthOf) {
+    const host = hostOf.get(id);
+    const hostV = host ? healthOf.get(host) : undefined;
+    const verdict = hostV !== undefined && RANK[hostV]! < RANK[own]! ? hostV : own;
+    out[id] = { health: { verdict, stale: false, title: "health" } };
   }
+  const latest = new Map<string, { at: number; outcome: string }>();
+  for (const c of state.commands ?? []) {
+    const id = c.command?.target?.deviceId;
+    const at = Number(c.command?.createdAtUnixMs ?? 0);
+    if (id && (latest.get(id)?.at ?? -1) < at) latest.set(id, { at, outcome: c.outcome ?? "" });
+  }
+  for (const [id, c] of latest)
+    (out[id] ??= {}).command = {
+      verdict: OUTCOME[c.outcome] ?? "unknown",
+      stale: false,
+      title: "command",
+    };
   for (const c of state.capabilities ?? []) {
     if (c.ref?.capabilityId !== "camera.stream" || !c.ref.deviceId) continue;
     const up = c.value?.streamStatus?.up;

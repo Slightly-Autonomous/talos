@@ -227,3 +227,21 @@ describe("Vision Node and recorder (ADR 0020)", () => {
     });
   });
 });
+
+describe("reset (watchingeye replays: the devices back to how they booted)", () => {
+  test("faults clear, an open door and lid close, and every device reports its boot state again", async () => {
+    const { s, calls } = sim();
+    await s.boot();
+    s.setFault("patio_speaker", "no_response" as never);
+    await s.contact("node-12", true);
+    await s.tamper("node-12", true);
+    calls.length = 0;
+    await s.reset();
+    const st = s.status().devices as Record<string, { fault: string; state: Record<string, unknown>; seq: number }>;
+    expect(st.patio_speaker!.fault).toBe("none");
+    expect(st["node-12"]!.state).toMatchObject({ open: false, lidOpen: false });
+    const types = observations(calls).map((c) => String(c.body?.eventType ?? ""));
+    expect(types).toContain("contact.state");
+    expect(types).toContain("tamper.state");
+  });
+});

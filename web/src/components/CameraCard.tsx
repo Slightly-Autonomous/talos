@@ -65,7 +65,12 @@ export function CameraCard({ group }: { group: CameraGroup }) {
   return (
     <div className="camera" data-testid={`camera-${group.host.id}`} data-device={group.host.id}>
       <div>
-        <span className={`dot dot-${TONE[stream.display]}`} role="img" aria-label={stream.label} />{" "}
+        <span
+          className={`dot dot-${TONE[stream.display]}`}
+          role="img"
+          aria-label={stream.label}
+          data-eye-check="stream"
+        />{" "}
         {group.host.id}
       </div>
       <div

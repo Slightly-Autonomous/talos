@@ -199,8 +199,8 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)
       watchingeye:
-        specifier: github:coleonguard/watchingeye#21b076db2d9c433b896c9933368066ea62974f69
-        version: https://codeload.github.com/coleonguard/watchingeye/tar.gz/21b076db2d9c433b896c9933368066ea62974f69(@playwright/test@1.65.1)(playwright-core@1.65.1)
+        specifier: github:coleonguard/watchingeye#aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f
+        version: https://codeload.github.com/coleonguard/watchingeye/tar.gz/aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f(@playwright/test@1.65.1)(playwright-core@1.65.1)
 
 packages:
 
@@ -2021,8 +2021,8 @@ packages:
     resolution: {integrity: sha512-o8qghlI8NZHU1lLPrpi2+Uq7abh4GGPpYANlalzWxyWteJOCsr/P+oPBA49TOLu5FTZO4d3F9MnWJfiMo4BkmA==}
     engines: {node: '>=18'}
 
-  watchingeye@https://codeload.github.com/coleonguard/watchingeye/tar.gz/21b076db2d9c433b896c9933368066ea62974f69:
-    resolution: {tarball: https://codeload.github.com/coleonguard/watchingeye/tar.gz/21b076db2d9c433b896c9933368066ea62974f69}
+  watchingeye@https://codeload.github.com/coleonguard/watchingeye/tar.gz/aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f:
+    resolution: {tarball: https://codeload.github.com/coleonguard/watchingeye/tar.gz/aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f}
     version: 0.1.0
     engines: {node: '>=20'}
     hasBin: true
@@ -3872,7 +3872,7 @@ snapshots:
     dependencies:
       xml-name-validator: 5.0.0
 
-  watchingeye@https://codeload.github.com/coleonguard/watchingeye/tar.gz/21b076db2d9c433b896c9933368066ea62974f69(@playwright/test@1.65.1)(playwright-core@1.65.1):
+  watchingeye@https://codeload.github.com/coleonguard/watchingeye/tar.gz/aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f(@playwright/test@1.65.1)(playwright-core@1.65.1):
     dependencies:
       '@axe-core/playwright': 4.14.1(playwright-core@1.65.1)
       '@playwright/test': 1.65.1

@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { holdForEye } from "./eyeHook";
 import type { ReactNode } from "react";
 import { HubClient } from "@talos/contracts/client";
 import type { ConfigResponse, StateResponse } from "@talos/contracts/talos/api/v1/api_pb";
@@ -149,6 +150,16 @@ export function HubProvider({ client, children }: { client: HubClient; children:
       clearTimeout(refreshTimer.current);
     };
   }, [client, refresh, scheduleRefresh, reloadConfig]);
+
+  holdForEye(() => ({
+    status,
+    reachable,
+    stateStale,
+    throughSeq: Number(snapshot?.state.throughSeq ?? 0n),
+    armMode: snapshot?.state.armMode,
+    commands: snapshot?.state.commands.length ?? 0,
+    entries: entries.length,
+  }));
 
   return (
     <HubContext.Provider

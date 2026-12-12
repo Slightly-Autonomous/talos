@@ -83,6 +83,9 @@ export function controlHandler(sim: DevSim, allowedOrigins: readonly string[]) {
           return send(200, { ok: true });
         case "POST /v1/sim/detect":
           return send(200, { mediaId: await sim.detect(id, String(body.label ?? "person")) });
+        case "POST /__eye/reset":
+          await sim.reset();
+          return send(200, { ok: true });
         case "POST /v1/sim/fault":
           sim.setFault(id, String(body.fault) as Fault);
           return send(200, { ok: true });

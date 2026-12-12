@@ -1,6 +1,7 @@
 // Editable plan canvas: draws a draft property on a 1 m grid and reports
 // clicks in property coordinates (meters, +y away from the street).
 import type { MouseEvent } from "react";
+import { useScreenUnit } from "./useScreenUnit";
 import type { Point, Property } from "@talos/contracts/talos/v1/property_pb";
 import { bounds } from "../model/view";
 
@@ -46,8 +47,11 @@ export function LayoutCanvas({
     grid.push(<line key={`gy${y}`} className="grid" x1={0} y1={Y(y)} x2={maxX - minX} y2={Y(y)} />);
   }
 
+  const unit = useScreenUnit<SVGSVGElement>(maxX - minX, maxY - minY);
   return (
     <svg
+      ref={unit.ref}
+      style={unit.style}
       className="floorplan editor"
       viewBox={`0 0 ${maxX - minX} ${maxY - minY}`}
       onClick={handle}

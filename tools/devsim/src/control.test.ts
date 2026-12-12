@@ -96,3 +96,18 @@ describe("controlHandler", () => {
     expect(motions).toEqual(["node-07"]);
   });
 });
+
+describe("POST /__eye/reset", () => {
+  let server: Server | undefined;
+  afterEach(() => server?.close());
+  test("resets the virtual devices (watchingeye's reset between replays)", async () => {
+    let resets = 0;
+    const sim = { reset: async () => void resets++, status: () => ({ devices: {} }) } as unknown as DevSim;
+    server = createServer(controlHandler(sim, ALLOWED));
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const res = await fetch(`${url}/__eye/reset`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(200);
+    expect(resets).toBe(1);
+  });
+});

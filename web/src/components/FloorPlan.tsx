@@ -3,6 +3,7 @@
 // sensor coverage is drawn faintly. Words live in hover tips; a device can be
 // picked (clicked, or Enter on it) to open its details.
 import { useTip } from "./Tip";
+import { useScreenUnit } from "./useScreenUnit";
 import type { StateResponse } from "@talos/contracts/talos/api/v1/api_pb";
 import type { Point, Property } from "@talos/contracts/talos/v1/property_pb";
 import {
@@ -68,10 +69,13 @@ export function FloorPlan({
   const activity = zoneActivity(property, state, nowMs);
   const portals = portalStatus(property, state);
   const maxHeat = heat ? Math.max(1, ...heat.values()) : 1;
+  const unit = useScreenUnit<SVGSVGElement>(w, h);
 
   return (
     <div className="plan-wrap" ref={wrap}>
       <svg
+        ref={unit.ref}
+        style={unit.style}
         className="floorplan"
         viewBox={`0 0 ${w} ${h}`}
         // With devices to pick it is a group of controls, not a picture.
@@ -102,8 +106,12 @@ export function FloorPlan({
           return (
             <g
               key={z.id}
+              className="zone-g"
               data-testid={`zone-${z.id}`}
               data-activity={a}
+              role="img"
+              tabIndex={0}
+              aria-label={`${z.name || z.id}: ${heat ? `${heat.get(z.id) ?? 0} motion reports` : ACTIVITY_LABEL[a]}`}
               {...tipOn([
                 z.name || z.id,
                 heat ? `${heat.get(z.id) ?? 0} motion reports` : ACTIVITY_LABEL[a],
@@ -171,7 +179,9 @@ export function FloorPlan({
               data-stale={String(!!st?.stale)}
               data-last-open={String(st?.open)}
               data-last-locked={String(st?.locked)}
+              className="portal-g"
               role="img"
+              tabIndex={0}
               aria-label={`${asset.id}: ${portalLabel(st)}`}
               {...tipOn([asset.id.replace(/_/g, " "), portalLabel(st)])}
             >
@@ -220,8 +230,22 @@ export function FloorPlan({
             >
               {/* Larger than the dot, smaller than the gap to a close neighbour. */}
               <circle cx={cx} cy={cy} r={0.36} className="hit" />
-              {ring && <circle cx={cx} cy={cy} r={0.46} className={`ring ring-${ring}`} />}
-              <circle cx={cx} cy={cy} r={0.26} className={`device device-${tone}`} />
+              {ring && (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={0.46}
+                  className={`ring ring-${ring}`}
+                  data-eye-check="command"
+                />
+              )}
+              <circle
+                cx={cx}
+                cy={cy}
+                r={0.26}
+                className={`device device-${tone}`}
+                data-eye-check="health"
+              />
             </g>
           );
         })}

@@ -26,3 +26,25 @@ test("hover tips on the plan's timeline stay inside the window", async ({ page }
   }
   expect(worst).toBe(0);
 });
+
+// Found by watchingeye: the camera's view wedge lay over the backyard and patio and caught the pointer, so
+// those zones never showed their tips there.
+test("a zone under a camera's view still shows its tip", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.getByTestId("hub-token").fill("dev-owner-token");
+  await page.getByTestId("connect").click();
+  await page.getByTestId("connection").waitFor();
+  const wedge = await page.locator("path.coverage").first().boundingBox();
+  const zone = await page.getByTestId("zone-patio").boundingBox();
+  expect(wedge && zone).toBeTruthy();
+  // A point inside both: the patio, under the wedge.
+  const x = Math.max(wedge!.x, zone!.x) + 4;
+  const y = Math.max(wedge!.y, zone!.y) + 4;
+  const under = await page.evaluate(
+    ([px, py]) =>
+      document.elementFromPoint(px!, py!)?.closest("[data-testid]")?.getAttribute("data-testid"),
+    [x, y],
+  );
+  expect(under).toBe("zone-patio");
+});

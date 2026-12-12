@@ -10,9 +10,17 @@ export default defineEye<Talos, Scenario<Talos>>({
   name: "Talos web",
   start: () => startTalos(),
   style: "../style.yaml",
-  // Pass colour: a healthy device, a streaming camera, a verified command. A device row or camera card
-  // (data-device) is checked against the hub's own health and stream status for that device.
-  evidence: { pass: "#7ACB98", truth: () => truthOf(), scopeAttr: "data-device" },
+  // Every verdict colour (web/style.yaml): a dot, ring, row or camera card (data-device) is checked against
+  // the hub's own health, latest command and stream status for that device, by the check it names
+  // (data-eye-check). Only VERIFIED may draw green; amber must be the hub's unverified or degraded.
+  evidence: {
+    verdicts: { pass: "#7ACB98", warn: "#D9B76E", fail: "#E5675F" },
+    truth: () => truthOf(),
+    scopeAttr: "data-device",
+  },
+  // Replays reuse one Talos: a fresh hub journal and the devices as they booted between replays.
+  reset: (app) => app.reset(),
+  reuse: true,
   tipAttrs: ["title", "aria-label"],
   // The site keeps its hub connection in memory: a fresh page (or a reload) shows the connect form first.
   ready: async (page) => {

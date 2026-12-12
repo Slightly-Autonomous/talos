@@ -2,6 +2,7 @@
 // device dots carry health, a ring around a dot is its latest command, and a timeline of the last ten
 // minutes runs underneath. Words are in hover tips; clicking a device opens its details.
 import { useEffect, useState } from "react";
+import { useReturnFocus } from "../components/useReturnFocus";
 import { HubError } from "@talos/contracts/client";
 import { ArmMode } from "@talos/contracts/talos/v1/rule_pb";
 import type { Device } from "@talos/contracts/talos/v1/property_pb";
@@ -86,6 +87,7 @@ export function Live() {
   const now = useNow();
   const health = useDeviceHealth();
   const [picked, setPicked] = useState<string>();
+  useReturnFocus(picked);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -279,7 +281,7 @@ function DeviceDetail({ v, onMaintenance }: { v: View; onMaintenance: (start: bo
   return (
     <section className="detail" data-testid={`health-${d.id}`} data-device={d.id}>
       <div className="detail-head">
-        <span className={`dot dot-${tone}`} role="img" aria-label={label} />
+        <span className={`dot dot-${tone}`} role="img" aria-label={label} data-eye-check="health" />
         <span className="dev-id">{d.id}</span>
         <span className="muted">{label}</span>
       </div>
@@ -358,6 +360,7 @@ function Dock({
         <button
           key={d.id}
           className={`dock-dot dot dot-${tones.get(d.id)}${picked === d.id ? " picked" : ""}`}
+          data-eye-check="health"
           data-device={d.id}
           aria-label={tipFor(d.id).join(" · ")}
           aria-pressed={picked === d.id}
@@ -390,7 +393,7 @@ function Timeline({
     return () => ro.disconnect();
   }, [ref]);
   return (
-    <div className="timeline" ref={ref}>
+    <div className="timeline" ref={ref} data-eye-volatile>
       <ol
         data-testid="recent-events"
         aria-label={`Events in the last ${windowMs / 60_000} minutes`}

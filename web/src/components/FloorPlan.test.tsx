@@ -55,3 +55,14 @@ test("a fresh closed door is drawn closed", () => {
   expect(g.getAttribute("data-open")).toBe("false");
   expect(g.querySelector("line")!.getAttribute("class")).toContain("portal-closed");
 });
+
+// Found by watchingeye's hover walk: a zone's and a door's state showed only on hover.
+test("zones and doors take keyboard focus, and their names say what their hover tips say", () => {
+  render(<FloorPlan property={property} state={contact(Freshness.FRESH)} nowMs={0} />);
+  const zone = screen.getByTestId("zone-hall");
+  expect(zone.getAttribute("tabindex")).toBe("0");
+  expect(zone.getAttribute("role")).toBe("img");
+  expect(zone.getAttribute("aria-label")).toMatch(/^hall: /);
+  const door = screen.getByTestId("portal-front_door");
+  expect(door.getAttribute("tabindex")).toBe("0");
+});

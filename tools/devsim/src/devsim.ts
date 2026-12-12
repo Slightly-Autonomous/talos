@@ -354,6 +354,25 @@ export class DevSim {
     );
   }
 
+  // Back to how the devices booted, as freshly started devices (a new boot epoch): no faults, doors and lids
+  // closed, streams up, and each reports its boot state again. For watchingeye, between replays of one scenario
+  // against a fresh hub journal.
+  async reset() {
+    this.holdTimers.forEach(clearTimeout);
+    this.holdTimers.clear();
+    this.media.clear();
+    const boot = Math.floor(Date.now() / 1000);
+    for (const d of this.devices.values()) {
+      d.bootEpoch = Math.max(boot, d.bootEpoch + 1);
+      d.seq = 0;
+      d.fault = "none";
+      d.executed = new Set();
+      d.state = {};
+    }
+    this.log.push("reset");
+    await this.boot();
+  }
+
   stop() {
     this.timers.forEach(clearInterval);
     this.holdTimers.forEach(clearTimeout);
