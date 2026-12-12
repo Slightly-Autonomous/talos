@@ -41,6 +41,6 @@
     "typescript-eslint": "^8.43.0",
     "vite": "^7.1.0",
     "vitest": "^3.2.0",
-    "watchingeye": "github:coleonguard/watchingeye#aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f"
+    "watchingeye": "github:Slightly-Autonomous/watchingeye#aa72fa680bf9c633a0f96bc04ff3b6e6cb4d8b9f"
   }
 }

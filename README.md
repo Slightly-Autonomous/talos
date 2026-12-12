@@ -90,7 +90,7 @@ against a real hub and the virtual devices.
 - colour only for a verdict (pass, fail, warning);
 - the type, spacing and radius scales.
 
-**Checking the UI.** `pnpm -C web sweep` runs [watchingeye](https://github.com/coleonguard/watchingeye) over a
+**Checking the UI.** `pnpm -C web sweep` runs [watchingeye](https://github.com/Slightly-Autonomous/watchingeye) over a
 real hub, devsim and the built site, in five states: quiet, intrusion, silent speaker, door open and hub gone.
 
 It checks every screen for:
