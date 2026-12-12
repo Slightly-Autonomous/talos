@@ -292,3 +292,5 @@ jobs:
           for i in $(seq 1 30); do curl -fsS localhost:8080/v1/health && break; sleep 1; done
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/v1/state)" = 401
           docker logs hub
+  docs:
+    uses: Slightly-Autonomous/.github/.github/workflows/docs.yml@main

@@ -23,6 +23,7 @@ Read `docs/architecture/overview.md` and the ADRs in `docs/decisions/` before ch
 - **Scope:** build what the current phase needs, with tests. No speculative frameworks for later phases.
 - **Core style:** exception-free (`Result`/`Status`), small value types, explicit units in names (`_ms`, `_mw`, `_ma`, `_milli_c`).
 - **Before claiming done:** run the tests and report the exact command and result, plus what remains simulated or unverified. Update ADRs, `docs/decisions/open-decisions.md` and `docs/requirements.yaml` when architecture changes.
+- **Docs:** if you change something a doc in `docs.yaml` describes, update that doc in the same change, and keep it no longer than its limit (delete what is gone; link instead of repeating). Never hand-edit a `<!-- generated:… -->` block. If no doc update is needed, say `docs: n/a` in the PR or commit. Rules: Slightly-Autonomous/.github `standards/DOCUMENTATION.md`.
 - Never commit secrets, keys, Wi-Fi/Thread credentials or real customer data. Configs hold token *hashes* only; cloud keys come from env vars.
 - Supabase/Railway are config switches around the same hub and API (ADR 0010). Never make them the authority for alarm behavior.
 - **Firmware:** `firmware/portable` must stay heap-free in hot paths, exception- and RTTI-free, and must not include anything ESP-IDF or host-specific; HAL only. Pins live in BoardSupport tables, provisional until a schematic exists (ADR 0013).

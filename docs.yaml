@@ -1,0 +1,26 @@
+# Docs this repository keeps current. Format and rules: Slightly-Autonomous/.github standards/DOCUMENTATION.md
+docs:
+  - path: README.md
+    kind: prose
+    describes: [package.json, web/package.json, deploy/config/, server/BUILD.bazel]
+    max_lines: 180
+    sections: [Quick start, Roadmap]
+  - path: CLAUDE.md
+    kind: prose
+    describes: [package.json, web/package.json]
+    max_lines: 60
+  - path: docs/architecture/overview.md
+    kind: prose
+    describes: [core/, server/, codec/, simulation/, firmware/portable/]
+  - path: docs/api.md
+    kind: prose
+    describes: [server/http_server.cc, contracts/]
+  - path: docs/operations/hub-pi.md
+    kind: prose
+    describes: [deploy/]
+  - path: docs/security/invariants.md
+    kind: prose
+  - path: docs/decisions/
+    kind: record
+  - path: docs/hardware/
+    kind: checked
