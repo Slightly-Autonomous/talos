@@ -268,4 +268,4 @@ The owner accepted this on 2026-11-21 with the PIR on every board, 2 x AA lithiu
 
 **Housing:** `hardware/mechanical/housing` generates the base, lid, sliding battery door and magnet carrier (CadQuery, STEP/STL) from the routed board's geometry. Bench kit: `docs/hardware/bench-kit.md`.
 
-**Radio module (2026-12-19, owner):** JLCPCB cancelled the global-sourced -H4S on 2026-12-08. U1 is now the stocked ESP32-H2-MINI-1U-H4S (U.FL): same pins and pad ledger, no antenna keep-out, and a separately bought 2.4 GHz antenna plugged in by hand, so the board is no longer zero-touch (HD-023).
+**Radio module (2026-12-19, owner):** JLCPCB cancelled the global-sourced -H4S on 2026-12-08. U1 is now the stocked ESP32-H2-MINI-1U-H4S (W.FL): same pins and pad ledger, no antenna keep-out, and a separately bought 2.4 GHz antenna plugged in by hand, so the board is no longer zero-touch (HD-023).

@@ -432,7 +432,7 @@ def sensor_node_v2() -> Board:
         mcu[n] = "GND"
     b.add(
         Part("U1", "talos:ESP32-H2-MINI-1", "ESP32-H2-MINI-1U-H4S", mcu, "talos:ESP32-H2-MINI-1U",
-             "U.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"),
+             "W.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"),
         C("C1", "10u", v, bulk=True), C("C2", "100n", v),
         R("R1", "10k", v, "CHIP_EN", "EN RC per datasheet"), C("C3", "1u", "CHIP_EN"),
         Part("SW1", "Switch:SW_Push", "RESET", {"1": "CHIP_EN", "2": "GND"}, "Button_Switch_SMD:SW_SPST_PTS810"),

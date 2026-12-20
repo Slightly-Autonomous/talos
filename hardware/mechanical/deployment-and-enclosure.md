@@ -16,7 +16,7 @@ printed test fit.
 > - **Physical layout:** 2 × AA holder on the board (bottom right), ESP32-H2 module near the top edge, PIR under
 >   a lid lens window (top right), SHT40 on a slotted tongue at the right edge, Hall sensor on the right edge,
 >   lamp strip on the left edge, USB-C on the bottom edge, four M2.5 corner holes.
-> - **External antenna (2026-12-19, HD-023):** U1 is now the ESP32-H2-MINI-1U, with a U.FL connector at its
+> - **External antenna (2026-12-19, HD-023):** U1 is now the ESP32-H2-MINI-1U, with a W.FL connector at its
 >   top end and no PCB antenna. A hand-fitted 2.4 GHz antenna on a short cable plugs in there. **Open item:**
 >   the housing needs an antenna mount or exit (internal stick-on antenna against a wall, or a bulkhead
 >   connector through it); `housing.py` doesn't model either yet. H-03 now applies to wherever the antenna

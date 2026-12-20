@@ -3,8 +3,8 @@
 	(generator "pcbnew")
 	(generator_version "10.0")
 	(layer "F.Cu")
-	(descr "ESP32-H2-MINI-1U (Thread/BLE, U.FL/IPEX MHF1 external antenna). Pads = ESP32-H2-MINI-1 (datasheet v1.6, KiCad ESP32-C6-MINI-1 land pattern). Body 13.2 x 12.5 mm assumed aligned to the pin-side edge: VERIFY against the MINI-1U drawing and DXF. No antenna keep-out.")
-	(tags "ESP32-H2 Thread BLE external antenna U.FL espressif 12.5*13.2mm")
+	(descr "ESP32-H2-MINI-1U (Thread/BLE, W.FL/MHF III external antenna). Pads = ESP32-H2-MINI-1 (datasheet v1.6, KiCad ESP32-C6-MINI-1 land pattern). Body 13.2 x 12.5 mm assumed aligned to the pin-side edge: VERIFY against the MINI-1U drawing and DXF. No antenna keep-out.")
+	(tags "ESP32-H2 Thread BLE external antenna W.FL espressif 12.5*13.2mm")
 	(property "Reference" "REF**"
 		(at 0 6.9 0)
 		(unlocked yes)
@@ -476,5 +476,5 @@
 	(fp_line (start -5.6 5.6) (end -6.6 4.6) (stroke (width 0.1) (type solid)) (layer "F.Fab"))
 	(fp_line (start -6.6 4.6) (end -6.6 -6.9) (stroke (width 0.1) (type solid)) (layer "F.Fab"))
 	(fp_rect (start -6.75 -7.05) (end 6.75 5.75) (stroke (width 0.12) (type solid)) (fill no) (layer "F.SilkS"))
-	(fp_text user "U.FL: position per MINI-1U drawing (VERIFY)" (at 0 -6 0) (layer "Cmts.User") (effects (font (size 0.5 0.5) (thickness 0.08))))
+	(fp_text user "W.FL: position per MINI-1U drawing (VERIFY)" (at 0 -6 0) (layer "Cmts.User") (effects (font (size 0.5 0.5) (thickness 0.08))))
 )

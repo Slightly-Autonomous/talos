@@ -1774,7 +1774,7 @@
    "dnp": false,
    "footprint": "talos:ESP32-H2-MINI-1U",
    "lib_id": "talos:ESP32-H2-MINI-1",
-   "note": "U.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1",
+   "note": "W.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1",
    "pin_names": {
     "1": "GND",
     "10": "IO1",

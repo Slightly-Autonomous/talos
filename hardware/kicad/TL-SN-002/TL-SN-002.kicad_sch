@@ -6673,7 +6673,7 @@
 				(hide yes)
 			)
 		)
-		(property "Talos_Note" "U.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"
+		(property "Talos_Note" "W.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"
 			(at 76.2 53.34 0)
 			(effects
 				(font

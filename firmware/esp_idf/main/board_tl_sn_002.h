@@ -2,7 +2,7 @@
 //
 // PROVISIONAL: every number here waits for the TL-SN-002 schematic review and
 // the bench. GPIO capabilities follow the ESP32-H2-MINI-1/1U datasheet v1.6 (U1 is the
-// U.FL MINI-1U since 2026-12-19, HD-023; same pins) and the
+// W.FL MINI-1U since 2026-12-19, HD-023; same pins) and the
 // ESP32-H2 Series datasheet v1.3 §2.2: only LP GPIO8-14 can wake the chip from
 // deep sleep, so the five wake sources sit on GPIO10-14, all ACTIVE HIGH, and
 // one ext1 ANY_HIGH mask covers them (the TMAG5273 INT_N keeps its SN74AUP1G04

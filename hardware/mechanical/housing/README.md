@@ -66,7 +66,7 @@ the housing, not the board.
 - Every part fits the P2S bed.
 - The wall in front of the Hall sensor is 1.5 mm or less.
 - No lid screw is within 15 mm of the antenna zone (H-03), and none lands on the board. Since 2026-12-19 the zone
-  is over U1's U.FL end (external antenna, HD-023). **Open:** no antenna mount or cable exit is modelled yet.
+  is over U1's W.FL end (external antenna, HD-023). **Open:** no antenna mount or cable exit is modelled yet.
 
 The spring fingers sit 0.6 mm below each switch's free height (TS-1187A travel is about 0.25 mm), so
 the cantilever keeps the switch pressed across normal print tolerance.

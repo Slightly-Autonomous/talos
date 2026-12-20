@@ -57,7 +57,7 @@ The KiCad schematic is flat, one sheet per board, in Rev A. Section labels in th
 
 ## 3. MCU and pins
 
-**Module:** ESP32-H2-MINI-1-H4S (4 MB flash, PCB antenna) on the archived TL-SN-001. TL-SN-002 uses the ESP32-H2-MINI-1U-H4S (U.FL, external 2.4 GHz antenna fitted by hand; owner 2026-12-19, HD-023): same pads and pin table, no antenna keep-out. The module exposes 19 GPIOs *(src: MINI-1 & MINI-1U datasheet v1.6, Table 3)*. **All 19 are allocated.** The pad-by-pad ledger is [`../pins/esp32h2_mini1_pin_ledger.csv`](../pins/esp32h2_mini1_pin_ledger.csv). These are the decisions that matter:
+**Module:** ESP32-H2-MINI-1-H4S (4 MB flash, PCB antenna) on the archived TL-SN-001. TL-SN-002 uses the ESP32-H2-MINI-1U-H4S (W.FL, external 2.4 GHz antenna fitted by hand; owner 2026-12-19, HD-023): same pads and pin table, no antenna keep-out. The module exposes 19 GPIOs *(src: MINI-1 & MINI-1U datasheet v1.6, Table 3)*. **All 19 are allocated.** The pad-by-pad ledger is [`../pins/esp32h2_mini1_pin_ledger.csv`](../pins/esp32h2_mini1_pin_ledger.csv). These are the decisions that matter:
 
 | Need | Pins | Why |
 |---|---|---|

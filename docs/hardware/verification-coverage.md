@@ -22,7 +22,7 @@ and read the answer. A result is a model until a bench measurement replaces it (
 | C9 | Power distribution network impedance / decoupling | Decap too far from the ESP32 or the regulator | Placer's decap-distance term | **Gap** (no impedance number) |
 | C10 | Thermal | Charger (BQ25186) at full charge current, TPS2553 into a fault, SHT40 self-heating from board copper | Nothing | **Gap** |
 | C11 | Signal integrity | USB FS D+/D- impedance, I2C rise time with 4 branches + cards, SPI to slots | Nothing (all low speed) | Small gap: impedance and I2C rise time only |
-| C12 | RF / antenna / EMC | External antenna choice and mount (TL-SN-002 uses the U.FL MINI-1U since 2026-12-19, HD-023), enclosure detuning, emissions | Nothing on TL-SN-002 (no PCB antenna, so no keep-out) | Gap, mostly bench / chamber |
+| C12 | RF / antenna / EMC | External antenna choice and mount (TL-SN-002 uses the W.FL MINI-1U since 2026-12-19, HD-023), enclosure detuning, emissions | Nothing on TL-SN-002 (no PCB antenna, so no keep-out) | Gap, mostly bench / chamber |
 | C13 | Sensor physics | Magnet distance for the TMAG5273 contact, PIR field of view, humidity response | Twin L1 behavioural models | Partial: no physical field model |
 | C14 | Firmware on real silicon | ESP-IDF driver timing, RMT/I2C peripheral quirks, deep-sleep wake | ESP32-H2 build in CI (compiles only) | **Gap**: no ESP32-H2 emulator exists |
 | C15 | Thread network behaviour | Partitions, parent switching, sleepy polling | Simulated datagram transport | Gap; OTNS harness is open item P1 in `open-decisions.md` |
@@ -139,7 +139,7 @@ Every tool from sections 2–5 was re-run on the self-contained node after its f
 | C10 thermal | kisi steady state (radio modelled as continuous 0.5 W, an overstatement): board max 44 °C at 25 °C ambient. **SHT40 on the tongue: +2.3 K (battery and USB cases)**; real bursts give far less (HD-047 bench) | `results/pi-tl-sn-002.md` |
 | C13 sensor physics | magpylib: TMAG5273A2 on the board edge behind a 1.5 mm wall. A 10 × 3 mm N35 disc or a 20 × 5 × 3 mm N35 block closes the door at up to about 6 mm gap with no clipping at ±133 mT; only a 10 × 3 N52 touching the housing clips | `results/magnet.md` |
 | C14 silicon | ESP32-H2 build (TL-SN-002 default and TL-SN-001) in CI only. Deep-sleep entry is not wired yet | CI |
-| C17 manufacturability | `jlc_sourcing.py`: every TL-SN-002 part is JLCPCB-assembled (SMT plus JLCPCB through-hole for the AA holder and PIR), the U.FL module included; its 2.4 GHz antenna is bought separately and plugged in by hand (HD-023). `not-assembled.csv` lists only the DNP bench footprints. The 2026-12-19 refresh fails on stock (HD-023) | `fab/TL-SN-002/` |
+| C17 manufacturability | `jlc_sourcing.py`: every TL-SN-002 part is JLCPCB-assembled (SMT plus JLCPCB through-hole for the AA holder and PIR), the W.FL module included; its 2.4 GHz antenna is bought separately and plugged in by hand (HD-023). `not-assembled.csv` lists only the DNP bench footprints. The 2026-12-19 refresh fails on stock (HD-023) | `fab/TL-SN-002/` |
 
 **Not run on TL-SN-002, and why:**
 - **KiPI:** GUI-only.

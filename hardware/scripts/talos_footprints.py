@@ -224,14 +224,14 @@ def _top_items(text: str) -> list[tuple[int, int]]:
 
 
 # ESP32-H2-MINI-1U body (provisional, HD-023): Espressif's MINI-1U product page gives 13.2 x 12.5 x 2.4 mm
-# and an IPEX (U.FL/MHF1) connector. Assumed: same land pattern as the MINI-1 (one pin table, Table 3),
+# and an W.FL/MHF III connector. Assumed: same land pattern as the MINI-1 (one pin table, Table 3),
 # with the pin-side (bottom) and side edges where the MINI-1's are, so the body loses 4.1 mm at the
 # antenna end. VERIFY against the MINI-1U dimension drawing and Espressif's MINI-1U footprint DXF.
 MINI1U_BODY = (-6.6, -6.9, 6.6, 5.6)
 
 
 def esp32_h2_mini1u() -> str:
-    """ESP32-H2-MINI-1U (U.FL, external antenna): the MINI-1 pads, no PCB-antenna keep-out, 12.5 mm body."""
+    """ESP32-H2-MINI-1U (W.FL, external antenna): the MINI-1 pads, no PCB-antenna keep-out, 12.5 mm body."""
     src = pathlib.Path(STOCK_FP) / "RF_Module.pretty" / "ESP32-C6-MINI-1.kicad_mod"
     text = src.read_text(encoding="utf-8")
     keep = []
@@ -241,11 +241,11 @@ def esp32_h2_mini1u() -> str:
         if head in ("fp_line", "zone", "model") or (head == "fp_text" and ("Keepout" in item or '"Antenna"' in item)):
             continue  # old outline, antenna keep-out, the MINI-1's 3D model and antenna notes
         if head == "descr":
-            item = ('(descr "ESP32-H2-MINI-1U (Thread/BLE, U.FL/IPEX MHF1 external antenna). Pads = ESP32-H2-MINI-1 '
+            item = ('(descr "ESP32-H2-MINI-1U (Thread/BLE, W.FL/MHF III external antenna). Pads = ESP32-H2-MINI-1 '
                     '(datasheet v1.6, KiCad ESP32-C6-MINI-1 land pattern). Body 13.2 x 12.5 mm assumed aligned to the '
                     'pin-side edge: VERIFY against the MINI-1U drawing and DXF. No antenna keep-out.")')
         elif head == "tags":
-            item = '(tags "ESP32-H2 Thread BLE external antenna U.FL espressif 12.5*13.2mm")'
+            item = '(tags "ESP32-H2 Thread BLE external antenna W.FL espressif 12.5*13.2mm")'
         elif head == "property" and '"Value"' in item:
             item = item.replace('"ESP32-C6-MINI-1"', '"ESP32-H2-MINI-1U"', 1)
         keep.append("\t" + item + "\n")
@@ -255,7 +255,7 @@ def esp32_h2_mini1u() -> str:
     body += _line(x1, y1, x0 + 1.0, y1, "F.Fab", 0.1) + _line(x0 + 1.0, y1, x0, y1 - 1.0, "F.Fab", 0.1)
     body += _line(x0, y1 - 1.0, x0, y0, "F.Fab", 0.1)
     body += _rect(x0 - 0.15, y0 - 0.15, x1 + 0.15, y1 + 0.15, "F.SilkS", 0.12)
-    body += (f'\t(fp_text user "U.FL: position per MINI-1U drawing (VERIFY)" (at 0 {_f(y0 + 0.9)} 0) '
+    body += (f'\t(fp_text user "W.FL: position per MINI-1U drawing (VERIFY)" (at 0 {_f(y0 + 0.9)} 0) '
              f'(layer "Cmts.User") (effects (font (size 0.5 0.5) (thickness 0.08))))\n')
     header_end = text.index("\n", text.index("(footprint ")) + 1
     out = text[:header_end].replace('(footprint "ESP32-C6-MINI-1"', '(footprint "ESP32-H2-MINI-1U"', 1)

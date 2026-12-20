@@ -8,7 +8,7 @@ routing (route_pcbs.py calls it); it never moves a part or a track.
 
 - User.Eco1 "HOUSING": everything the enclosure has to respect.
   - Heat-set insert bosses at H1-H4.
-  - The antenna zone: no metal or screws within 15 mm of the module's U.FL end (H-03; external antenna, HD-023).
+  - The antenna zone: no metal or screws within 15 mm of the module's W.FL end (H-03; external antenna, HD-023).
   - The lid and battery-door spring-finger targets over SW4 and SW5 (HD-049).
   - The battery-door opening over the AA holder.
   - The PIR lens window.
@@ -17,7 +17,7 @@ routing (route_pcbs.py calls it); it never moves a part or a track.
   - The USB-C opening.
   - One light-pipe position per lamp (H-06).
 - User.Eco2 "NO COAT": the conformal-coating keep-out map (B-06). Covers connectors, the Tag-Connect
-  pads, the radio module (its U.FL receptacle), the SHT40 and its tongue, the PIR window, every button and
+  pads, the radio module (its W.FL receptacle), the SHT40 and its tongue, the PIR window, every button and
   tamper switch, the battery contacts, test pads and the solder jumper.
 - hardware/mechanical/housing/TL-SN-002.board.json: the same geometry as numbers (mm, board origin at
   the top-left corner, y down) for hardware/mechanical/housing/housing.py.
@@ -43,7 +43,7 @@ TAG = "housing_marks"  # every drawing this script owns carries it in its text o
 LAMP_ROLE = {"D8": "PWR", "D1": "STAT", "D9": "LINK", "D10": "MAG", "D11": "VIB", "D12": "PIR",
              "D13": "ENV", "D14": "TAMP", "D15": "BATT", "D16": "FLT"}
 NO_COAT_PREFIX = ("J", "SW", "TP", "JP", "BT")
-NO_COAT_REFS = ("U1", "U9", "U10", "C17")  # U1: the MINI-1U's U.FL receptacle must stay clean (HD-023)
+NO_COAT_REFS = ("U1", "U9", "U10", "C17")  # U1: the MINI-1U's W.FL receptacle must stay clean (HD-023)
 
 
 def mm(v: float) -> int:
@@ -133,13 +133,13 @@ def run(name: str) -> dict:
         d.text(HOUSING, x, y + 3.3, "BOSS", 0.6)
     geo["holes"] = holes
 
-    # Antenna zone (H-03): 15 mm free of metal from the top edge over the module's U.FL end, where the
+    # Antenna zone (H-03): 15 mm free of metal from the top edge over the module's W.FL end, where the
     # external antenna's cable leaves (ESP32-H2-MINI-1U since 2026-12-19, HD-023). The antenna mount itself
     # is not modelled yet.
     u1 = courtyard(fps["U1"])
     ant = [max(0.0, u1[0] - 2.0), 0.0, min(w, u1[2] + 2.0), 15.0]
     d.rect(HOUSING, *ant)
-    d.text(HOUSING, (ant[0] + ant[2]) / 2, 0.9, "U.FL ANTENNA: NO METAL / SCREWS 15 mm", 0.6)
+    d.text(HOUSING, (ant[0] + ant[2]) / 2, 0.9, "W.FL ANTENNA: NO METAL / SCREWS 15 mm", 0.6)
     geo["antenna_zone"] = ant
 
     # Tamper switch targets (HD-049): the finger lands on the 5.1 mm actuator; travel 0.25 mm,

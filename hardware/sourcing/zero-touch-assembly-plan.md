@@ -5,8 +5,8 @@ firmware over USB is acceptable to begin with, until it is automated. **Nothing 
 yet.**
 
 **2026-12-19: TL-SN-002 is no longer zero-touch.** The global-sourced -H4S (Z-3) was cancelled on
-2026-12-08, and the owner moved U1 to the stocked ESP32-H2-MINI-1U-H4S (C49450282, U.FL). JLCPCB places
-the module, but someone has to plug a separately bought 2.4 GHz U.FL antenna into each board and mount it
+2026-12-08, and the owner moved U1 to the stocked ESP32-H2-MINI-1U-H4S (C49450282, W.FL). JLCPCB places
+the module, but someone has to plug a separately bought 2.4 GHz W.FL antenna into each board and mount it
 in the housing (HD-023, `docs/hardware/bench-kit.md`).
 
 Three research passes fed this plan. Stock figures come from the JLCPCB API on 2026-11-21. Prices
@@ -34,7 +34,7 @@ joint. A stocked through-hole part therefore still means zero soldering for the 
 | Z-2 | **PIR:** NEWOPTO PIR223D-S0 (TO-5, JLCPCB through-hole) | C2887901, 3085 | About 10 µA instead of 1 µA, so sleep current goes from 32.1 to about 40.5 µA, 0.5 µA over HWR-009. **Recover it** by raising R99 (tamper pull-up) from 1 MΩ to 2.2 MΩ: −1.8 µA, and the tamper edge stays well inside 100 ms (2.2 MΩ × 10 nF → about 26 ms to VIH, about 76 ms alarm). Needs a Fresnel lens in the housing, which snaps in. SMD candidate for later: Senba S18-L262B-2 (C2758472, 452), datasheet not yet seen. | card generator, PIR driver timing, power budget |
 | Z-3 | **Radio:** keep the ESP32-H2-MINI-1-H4S and have JLCPCB **global-source** it (DigiKey has about 412) | via global sourcing | Zero steps with no redesign. Costs about 4–6 weeks of sourcing lead time, a small price difference, and possible module duty. **Ordered, then cancelled by JLCPCB 2026-12-08.** | none |
 | Z-3 alt | ESP32-C6-MINI-1-H4 (PCB antenna, Thread-capable) | C6553337, 1524 | Fully stocked, but it's a real port: different pins, and deep-sleep wake works only on LP GPIO0–7, so the five wake lines move. Rev B fallback if the H2 dries up. | firmware, pins, footprint |
-| Z-3 now | ESP32-H2-MINI-1U (U.FL) | C49450282, 560 (7 on 2026-12-19) | Someone has to plug in an antenna cable, so it is not zero-touch. **Chosen by the owner 2026-12-19.** | footprint, gen_pcbs, antenna, housing exit |
+| Z-3 now | ESP32-H2-MINI-1U (W.FL) | C49450282, 560 (7 on 2026-12-19) | Someone has to plug in an antenna cable, so it is not zero-touch. **Chosen by the owner 2026-12-19.** | footprint, gen_pcbs, antenna, housing exit |
 | Z-4 | **Ground loops:** Keystone 5001 is stocked | C238122, 1067 | JLCPCB through-hole; just fill in the sourcing row. Closes HD-042. | trivial |
 | Z-5 | Second sources for thin-stock parts: PESD5V0L5UV → TECH PUBLIC C3021130 (11,630), after a pinout check. MCP2221A QFN C623181 (463). Watch TS3A5017 stock. | | lowers the risk of a stock-out | small |
 

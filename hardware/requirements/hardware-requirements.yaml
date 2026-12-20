@@ -103,7 +103,7 @@ requirements:
     status: designed
     verification: generator netlist (gen_schematics.py sensor_node_v2) and layout_rules.py
   - id: HWR-020
-    statement: Every TL-SN-002 part is placed by JLCPCB (SMT + JLCPCB through-hole). One hand step remains, owner-approved 2026-12-19: plugging the separately bought 2.4 GHz U.FL antenna into the ESP32-H2-MINI-1U (HD-023)
+    statement: Every TL-SN-002 part is placed by JLCPCB (SMT + JLCPCB through-hole). One hand step remains, owner-approved 2026-12-19: plugging the separately bought 2.4 GHz W.FL antenna into the ESP32-H2-MINI-1U (HD-023)
     board: TL-SN-002
     status: verified_tool
     verification: jlc_sourcing.py check (no not_placed parts on TL-SN-002)

@@ -58,8 +58,8 @@ def fab_notes(board: str) -> str:
                      "SHT40 thermal tongue: route them as plated-free slots, 1.2 mm wide.")
         lines.append("- Through-hole parts placed by JLCPCB: BT1 (Keystone 2462 2xAA holder) and U10 (PIR223D-S0). "
                      "Every other part is single-sided SMT, U1 (ESP32-H2-MINI-1U-H4S, LCSC C49450282) included.")
-        lines.append("- Not supplied by JLCPCB: the 2.4 GHz U.FL (IPEX MHF1) antenna. It is bought separately and "
-                     "plugged into U1 by hand after assembly (HD-023, owner 2026-12-19). Keep U1's U.FL receptacle "
+        lines.append("- Not supplied by JLCPCB: the 2.4 GHz W.FL (I-PEX MHF III) antenna. It is bought separately and "
+                     "plugged into U1 by hand after assembly (HD-023, owner 2026-12-19). Keep U1's W.FL receptacle "
                      "free of conformal coat and solder.")
         lines.append("- JLCPCB Standard assembly: U8 is a Standard Only part (2026-11-30; U1's class was not "
                      "re-checked), so JLCPCB adds 5 mm rails on the two 96 mm edges. Top edge: nothing overhangs "

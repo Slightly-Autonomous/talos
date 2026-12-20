@@ -18874,8 +18874,8 @@
 		(layer "F.Cu")
 		(uuid "ce6af198-678e-492e-8143-89c454b64274")
 		(at 128.5 109)
-		(descr "ESP32-H2-MINI-1U (Thread/BLE, U.FL/IPEX MHF1 external antenna). Pads = ESP32-H2-MINI-1 (datasheet v1.6, KiCad ESP32-C6-MINI-1 land pattern). Body 13.2 x 12.5 mm assumed aligned to the pin-side edge: VERIFY against the MINI-1U drawing and DXF. No antenna keep-out.")
-		(tags "ESP32-H2 Thread BLE external antenna U.FL espressif 12.5*13.2mm")
+		(descr "ESP32-H2-MINI-1U (Thread/BLE, W.FL/MHF III external antenna). Pads = ESP32-H2-MINI-1 (datasheet v1.6, KiCad ESP32-C6-MINI-1 land pattern). Body 13.2 x 12.5 mm assumed aligned to the pin-side edge: VERIFY against the MINI-1U drawing and DXF. No antenna keep-out.")
+		(tags "ESP32-H2 Thread BLE external antenna W.FL espressif 12.5*13.2mm")
 		(property "Reference" "U1"
 			(at 6.895 7.195 0)
 			(layer "F.SilkS")
@@ -18925,7 +18925,7 @@
 				)
 			)
 		)
-		(property "Talos_Note" "U.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"
+		(property "Talos_Note" "W.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -19024,7 +19024,7 @@
 			(layer "F.Fab")
 			(uuid "46320514-4581-48a4-ba37-c80bcc69239f")
 		)
-		(fp_text user "U.FL: position per MINI-1U drawing (VERIFY)"
+		(fp_text user "W.FL: position per MINI-1U drawing (VERIFY)"
 			(at 0 -6 0)
 			(layer "Cmts.User")
 			(uuid "bda29956-3c2a-4a0f-a00a-a9ed6163c327")
@@ -24720,7 +24720,7 @@
 			)
 		)
 	)
-	(gr_text "U.FL ANTENNA: NO METAL / SCREWS 15 mm"
+	(gr_text "W.FL ANTENNA: NO METAL / SCREWS 15 mm"
 		(at 128.5 100.9 0)
 		(layer "Eco1.User")
 		(uuid "e0be3e06-c9f3-4f5e-9aef-ac9a77012e1f")
