@@ -57,12 +57,15 @@ def fab_notes(board: str) -> str:
         lines.append("- Mounting holes H1-H4: unplated 2.7 mm (M2.5). Two slots cut in from the right edge form the "
                      "SHT40 thermal tongue: route them as plated-free slots, 1.2 mm wide.")
         lines.append("- Through-hole parts placed by JLCPCB: BT1 (Keystone 2462 2xAA holder) and U10 (PIR223D-S0). "
-                     "Every other part is single-sided SMT; U1 (ESP32-H2-MINI-1-H4S) comes from JLCPCB Global "
-                     "Sourcing (HD-023).")
-        lines.append("- JLCPCB Standard assembly: U1 and U8 are Standard Only parts (2026-11-30), so JLCPCB adds 5 mm "
-                     "rails on the two 96 mm edges. No V-cut there: U1 overhangs the top edge by about 0.3 mm, and J1 "
-                     "and BT1 sit about 0.3 and 0.75 mm inside the bottom edge. Routed gap with mouse-bite tabs, clear "
-                     "of U1 and its antenna, J1 and BT1; approve the layout before production.")
+                     "Every other part is single-sided SMT, U1 (ESP32-H2-MINI-1U-H4S, LCSC C49450282) included.")
+        lines.append("- Not supplied by JLCPCB: the 2.4 GHz U.FL (IPEX MHF1) antenna. It is bought separately and "
+                     "plugged into U1 by hand after assembly (HD-023, owner 2026-12-19). Keep U1's U.FL receptacle "
+                     "free of conformal coat and solder.")
+        lines.append("- JLCPCB Standard assembly: U8 is a Standard Only part (2026-11-30; U1's class was not "
+                     "re-checked), so JLCPCB adds 5 mm rails on the two 96 mm edges. Top edge: nothing overhangs "
+                     "since the move to the MINI-1U (its body sits about 2 mm inside the edge). No V-cut on the "
+                     "bottom edge: J1 and BT1 sit about 0.3 and 0.75 mm inside it, so use a routed gap with "
+                     "mouse-bite tabs clear of them. Approve the panel layout before production.")
     if board == "TL-DBG-001":
         lines.append("- Mounting holes H1-H4: unplated 3.2 mm (M3). TP20/TP21 Keystone 5001 loops are "
                      "hand-fitted after assembly (HD-042).")

@@ -1,5 +1,7 @@
 function,ref_board,candidate_mpn,manufacturer,package,key_limits_src,standby_src,alternates,why,status
 MCU+radio,TL-SN-001,ESP32-H2-MINI-1-H4S,Espressif,module 13.2x16.6 mm,3.0-3.6 V; 802.15.4 TX 123 mA @18 dBm,deep-sleep 7 uA (LP timer+mem),ESP32-H2-MINI-1U-H4S; nRF52840 module (not researched),Thread 1.4 + BLE; 19 GPIO; existing firmware port,proposed
+MCU+radio,TL-SN-002,ESP32-H2-MINI-1U-H4S,Espressif,module 13.2x12.5 mm (product page; drawing VERIFY); U.FL/IPEX,3.0-3.6 V; 802.15.4 TX 123 mA @18 dBm,deep-sleep 7 uA (LP timer+mem),ESP32-H2-MINI-1-H4S (PCB antenna; JLCPCB order cancelled 2026-12-08),owner decision 2026-12-19 (HD-023): JLCPCB-stocked C49450282; same pads and pin table as MINI-1,decided
+Antenna,TL-SN-002,TBD (owner pick),TBD,2.4 GHz antenna with U.FL (IPEX MHF1) plug on a cable,2.4-2.5 GHz; ~50 ohm; cable length fits the housing (TBD),passive,any 2.4 GHz U.FL antenna that meets the limits,external antenna for the -1U; bought separately and plugged in by hand (not JLCPCB),provisional
 Power mux,TL-SN-001,TPS2121RUXR,TI,VQFN-HR-12 2x2.5,2.8-22 V; 24 V abs; 4.5 A,disabled input 10 uA (product page; unverified),TPS2120 (WCSP),priority switchover + reverse blocking,proposed
 Charger,TL-SN-001,BQ25186DLHR,TI,WSON-10 2.2x2.0,VIN 3.6-18 V; OVP 18.5 V; ICHG <= 1 A,IQ_BAT 3 uA typ,BQ25620 (switching); MCP73831 (no power path),power path + battery-absent operation + VINDPM,proposed
 3V3 regulator,TL-SN-001,TPS63900DSKR,TI,WSON-10 2.5x2.5,VIN 1.8-5.5 V; >400 mA at 3.3 V,IQ 75 nA,TPS63802 (higher Iq),lowest Iq buck-boost across 3.0-4.9 V SYS,proposed

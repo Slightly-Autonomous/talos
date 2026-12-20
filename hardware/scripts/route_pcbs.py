@@ -106,6 +106,7 @@ def widen_power(pcb: pathlib.Path) -> dict:
     tried = len(old)
     if not old:
         return {"widened": 0, "kept_narrow": 0, "narrow_mm": 0.0}
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())  # the Gerbers plot the saved fill: keep it current
     board.Save(str(pcb))
     for _ in range(6):
         blamed = {i.get("uuid") for v in drc_report(pcb) for i in v.get("items", [])} & set(old)
@@ -116,6 +117,7 @@ def widen_power(pcb: pathlib.Path) -> dict:
             u = t.m_Uuid.AsString()
             if u in blamed:
                 t.SetWidth(old.pop(u))
+        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
         board.Save(str(pcb))
     board = pcbnew.LoadBoard(str(pcb))
     narrow = 0.0

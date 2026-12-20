@@ -67,7 +67,7 @@ qty,refs,value,symbol,footprint
 1,TP7,BATT_RAW,Connector:TestPoint,TestPoint:TestPoint_Pad_D1.0mm
 1,TP8,USB_VBUS,Connector:TestPoint,TestPoint:TestPoint_Pad_D1.0mm
 1,TP9,SYS_REG,Connector:TestPoint,TestPoint:TestPoint_Pad_D1.0mm
-1,U1,ESP32-H2-MINI-1-H4S,talos:ESP32-H2-MINI-1,talos:ESP32-H2-MINI-1
+1,U1,ESP32-H2-MINI-1U-H4S,talos:ESP32-H2-MINI-1,talos:ESP32-H2-MINI-1U
 1,U10,PIR223D-S0,talos:EKMB,talos:PIR_NEWOPTO_PIR223D_TO-5
 1,U14,TCA9535PWR,Interface_Expansion:TCA9535PWR,Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm
 1,U2,USBLC6-2SC6,Power_Protection:USBLC6-2SC6,Package_TO_SOT_SMD:SOT-23-6

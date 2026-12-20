@@ -14,6 +14,7 @@ repository, `tools/bench` and `tools/hil`. Prices are rough 2026 street prices, 
 | **A small Linux box for the border router**, such as a Raspberry Pi 5 with 4 GB | OpenThread Border Router runs on Linux. Docker on macOS can't pass the RCP's USB through. The Pi runs OTBR and the hub; the Mac drives the bench. About $80 with PSU and card. | `deploy/` |
 | **Tag-Connect TC2030-IDC-NL cable** plus a 3.3 V USB-UART adapter | Recovery console on UART0 (J10) if USB-C or the firmware is broken. About $40 + $10. | ESP-IDF `idf.py monitor`, `esptool` |
 | **Energizer L91 AA lithium (8+)**, plus a few alkaline AAs | The design cell, plus the worst case for sag (HD-043). | power bench |
+| **2.4 GHz antenna with a U.FL (IPEX MHF1) plug, one per board plus spares** (provisional, owner picks the model) | U1 is the ESP32-H2-MINI-1U (U.FL) since 2026-12-19 (HD-023). JLCPCB doesn't supply or fit it: it is plugged in by hand. It must cover 2400–2483.5 MHz at 50 Ω, end in a U.FL/MHF1 plug (not MHF4 or RP-SMA without an adapter), and have a cable long enough to reach the chosen housing mount from U1's top end without a tight bend (length TBD until the mount is chosen). Check it against the module's certified antenna list before any sale (HD-017). | Thread range on the bench, housing fit |
 
 ## Strongly recommended
 

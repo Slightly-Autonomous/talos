@@ -99,7 +99,7 @@ Autorouted is not reviewed. A layout engineer still has to review the power sect
 
 1. **HSEC8-EM2 socket.** The footprint, the host locating slot and the card tongue follow Samtec's drawings (HD-002). Two values were read from drawing geometry, not printed callouts: the slot depth (4.375 mm) and the 0.80 mm pad setback. Check both against a sample socket before ordering. Host and card boards must be 1.57 mm (1.6 mm nominal is within ±0.15 mm).
 2. **Check the EKMB pin mapping** (Vdd/OUT/GND on a 5.08 mm PCD) against a physical part.
-3. **RF:** the module sits on the top edge with Espressif's keepout honoured, but nobody has reviewed antenna ground clearance, enclosure or detuning.
+3. **RF:** TL-SN-002's module is the U.FL ESP32-H2-MINI-1U since 2026-12-19 (HD-023): no keep-out, an external antenna on a cable. Nobody has reviewed the antenna choice, its mount in the housing or detuning. The -1U body outline in the footprint is assumed from the product page: check it against Espressif's drawing.
 4. **Power layout** (measured by the 2026-11-20 layout red team):
    - TPS63900: input/output caps 2.8–3.2 mm from their pins, LX traces 8–10 mm with vias, L1 8 mm away (HD-036). Not to TI's layout guidance.
    - BQ25186: one thermal via; no local input cap (HD-037, HD-041).

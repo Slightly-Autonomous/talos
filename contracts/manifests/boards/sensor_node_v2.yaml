@@ -11,7 +11,7 @@ board_family: TL-SN-002
 transport: thread
 reserved_i2c_addresses: [32]   # 0x20 TCA9535 (lamps, PIR_PWR)
 notes:
-  - "ESP32-H2-MINI-1-H4S, global-sourced by JLCPCB (HD-023 exception)."
+  - "ESP32-H2-MINI-1U-H4S (U.FL), placed by JLCPCB; a separately bought 2.4 GHz U.FL antenna is plugged in by hand (owner 2026-12-19, HD-023). Same pins as the MINI-1."
   - "Power: TPS2116 power mux (IN1 = USB VBUS, priority; IN2 = battery) into a TPS63900 3.3 V buck-boost. No charger, no PV: the AA cells are primary and must never be charged."
   - "Low battery = 2.2 V pair voltage UNDER LOAD (1.10 V/cell), keeping the TPS63900 input >= 1.8 V in an 18 dBm TX burst at -40 C (hardware/results/power-budget-sn2.md). Below it: low battery reported, BATT lamp; TX power cap waits for the radio driver."
   - "USB-C: power, flashing, console and JTAG over the H2's USB Serial/JTAG (GPIO26/27). UART0 (GPIO23/24) on Tag-Connect pads for recovery."

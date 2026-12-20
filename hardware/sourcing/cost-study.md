@@ -3,6 +3,10 @@
 **Status:** study for the owner's decision. Nothing is applied: no schematic, manifest, ADR or firmware has
 changed, and nothing has been ordered.
 
+**Update 2026-12-19 (owner, HD-023):** the global-sourced -H4S order was cancelled on 2026-12-08, so U1 is now
+the stocked **ESP32-H2-MINI-1U-H4S (C49450282, U.FL)** plus a separately bought 2.4 GHz U.FL antenna fitted by
+hand. Stock on 2026-12-19 was 7. The module rows below are kept as the 2026-11-21 study.
+
 **Owner decision this answers (2026-11-21):** the modular 4-slot TL-SN-001 is dropped. Each node becomes one
 self-contained board, fully assembled by JLCPCB. Before any redesign, find the **cheapest viable design** that
 still meets these:
@@ -210,7 +214,7 @@ Prices are [API] unless marked. The "@5" column uses the 1–9 price break; "@50
 | H2-MINI-1-H4S, if LCSC restocks it | C47967030 | 1 | 3.73 | 2.88 | 2.41 | Same part, cheaper; watch the stock. |
 | H2-MINI-1-N4 | C18203134 | 0 | 3.61 | 3.01 | 2.83 | Not orderable (older part, -40 to 85 °C). |
 | H2-MINI-1-N2 / -H2 / -H2S | C18202993 / C18203071 / C49308772 | 0 | 4.34 / 13.81 / 7.77 | – | – | Not orderable. |
-| H2-MINI-1U-H4S (U.FL) | C49450282 | 560 | 3.87 | 2.99 | 2.50 | Stocked, but needs an antenna (~$0.5–1.5 [ASSUMED]) plugged in by hand. That breaks "unbox and plug in", and U.FL is fragile. |
+| H2-MINI-1U-H4S (U.FL) | C49450282 | 560 | 3.87 | 2.99 | 2.50 | Stocked, but needs an antenna (~$0.5–1.5 [ASSUMED]) plugged in by hand. That breaks "unbox and plug in", and U.FL is fragile. **Chosen 2026-12-19** after the -H4S order was cancelled. |
 | ESP32-C6-MINI-1-N4 | C5736265 | 6,701 | 3.98 | 3.22 | 2.88 | Stocked and about the same price, so **no saving**. Firmware port: deep-sleep wake only on LP GPIO0–7, plus new BoardSupport pins. Reasonable plan B if H2 supply fails. |
 | ESP32-C6-MINI-1-H4 | C6553337 | 1,524 | 4.43 | 3.42 | 3.04 | As above; dearer. |
 | **Bare ESP32-H2FH4** + 32 MHz crystal (C9009, $0.07) + matching network + PCB antenna | C22470214 | 1,582 | 2.07 + ~0.15 | 1.64 + ~0.12 | 1.41 + ~0.10 | Saves about $1.4–2 per node in parts, but adds 1–2 Extended types. You lose the module's FCC/IC/CE modular grant: the US §15.23 home-built exemption covers at most 5 units, and certification is roughly $5–15k [ASSUMED]. You also need RF layout and VNA tuning, and 4-layer is advisable. **Not worth it** below thousands of units. |
@@ -358,7 +362,7 @@ separate vent path for the SHT40.
 | Tamper | Lid + wall switches in series on one input | Not separately reported unless a second GPIO is used (cheap). |
 | Recovery | No buttons | A bricked node needs the lid off and the adapter; OTA rollback (ADR 0013) is the first line. |
 | Supply margin | LDO at 3.3 V nominal; module minimum 3.0 V | About 300 mV of headroom for dropout plus cell sag. Bench-check in the cold (section 5). |
-| JLCPCB-stocked rule (HWR-018) | The module is global-sourced (stock 1 at JLC) | Needs a risk ID and the owner's OK, as HD-023 already does. |
+| JLCPCB-stocked rule (HWR-018) | The module is global-sourced (stock 1 at JLC) | Needs a risk ID and the owner's OK, as HD-023 already does. Since 2026-12-19 the -1U is stocked and placed; the hand-fitted antenna is the exception (HD-023). |
 | Housing | One board, two housings (door/frame vs room wall, with the lens window) | The PIR fitted on door nodes is wasted at 5 units: about $0.6 per node. |
 
 ## 5. Unverified: datasheet and bench work

@@ -6647,7 +6647,7 @@
 				)
 			)
 		)
-		(property "Value" "ESP32-H2-MINI-1-H4S"
+		(property "Value" "ESP32-H2-MINI-1U-H4S"
 			(at 76.2 60.96 0)
 			(effects
 				(font
@@ -6655,7 +6655,7 @@
 				)
 			)
 		)
-		(property "Footprint" "talos:ESP32-H2-MINI-1"
+		(property "Footprint" "talos:ESP32-H2-MINI-1U"
 			(at 76.2 53.34 0)
 			(effects
 				(font
@@ -6673,7 +6673,7 @@
 				(hide yes)
 			)
 		)
-		(property "Talos_Note" "land pattern = datasheet Fig. 11; antenna keepout at board edge; JLCPCB global sourcing (HD-023)"
+		(property "Talos_Note" "U.FL module, external 2.4 GHz antenna fitted by hand (owner 2026-12-19, HD-023); same pads as MINI-1"
 			(at 76.2 53.34 0)
 			(effects
 				(font

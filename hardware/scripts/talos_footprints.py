@@ -4,6 +4,9 @@ Sources:
 - ESP32-H2-MINI-1: Espressif datasheet v1.6 Fig. 11 (pads 0.4 x 0.8 at 0.8 mm, columns 11.8 mm
   apart, rows 9.8 mm, corner pads 0.7 at 11.9 x 9.9, 3x3 1.45 mm EP array over 5.4 mm). That geometry
   is identical to KiCad's ESP32-C6-MINI-1 footprint, which is reused with the H2 description.
+- ESP32-H2-MINI-1U (TL-SN-002's U1 since 2026-12-19, HD-023): the same pads, a 13.2 x 12.5 mm body
+  (Espressif's MINI-1U product page) and no antenna keep-out. Body position relative to the pads is
+  assumed (see MINI1U_BODY): VERIFY against the MINI-1U drawing.
 - BQ25186 DLH0010A: TI SLUSF69 §12 land pattern example (10 x 0.5 x 0.2 mm at 0.4 mm, 2.1 mm row
   span, EP 0.9 x 1.5 mm), modified: rows at +/-0.825 and EP 0.75 x 1.5 mm for 0.2 mm pad-to-EP copper.
 - EKMB: Panasonic PaPIRs WL reference spec rev 7.1: three 0.45 mm leads on a 5.08 mm PCD; GND and OUT
@@ -201,6 +204,64 @@ def esp32_h2_mini1() -> str:
     return text
 
 
+def _top_items(text: str) -> list[tuple[int, int]]:
+    """Spans of the footprint's direct children: each '(' at depth 1 up to its matching ')'."""
+    spans, depth, start, in_str = [], 0, 0, False
+    for i, ch in enumerate(text):
+        if ch == '"' and text[i - 1] != "\\":
+            in_str = not in_str
+        if in_str:
+            continue
+        if ch == "(":
+            depth += 1
+            if depth == 2:
+                start = i
+        elif ch == ")":
+            if depth == 2:
+                spans.append((start, i + 1))
+            depth -= 1
+    return spans
+
+
+# ESP32-H2-MINI-1U body (provisional, HD-023): Espressif's MINI-1U product page gives 13.2 x 12.5 x 2.4 mm
+# and an IPEX (U.FL/MHF1) connector. Assumed: same land pattern as the MINI-1 (one pin table, Table 3),
+# with the pin-side (bottom) and side edges where the MINI-1's are, so the body loses 4.1 mm at the
+# antenna end. VERIFY against the MINI-1U dimension drawing and Espressif's MINI-1U footprint DXF.
+MINI1U_BODY = (-6.6, -6.9, 6.6, 5.6)
+
+
+def esp32_h2_mini1u() -> str:
+    """ESP32-H2-MINI-1U (U.FL, external antenna): the MINI-1 pads, no PCB-antenna keep-out, 12.5 mm body."""
+    src = pathlib.Path(STOCK_FP) / "RF_Module.pretty" / "ESP32-C6-MINI-1.kicad_mod"
+    text = src.read_text(encoding="utf-8")
+    keep = []
+    for a, b in _top_items(text):
+        item = text[a:b]
+        head = item[1:].split(None, 1)[0]
+        if head in ("fp_line", "zone", "model") or (head == "fp_text" and ("Keepout" in item or '"Antenna"' in item)):
+            continue  # old outline, antenna keep-out, the MINI-1's 3D model and antenna notes
+        if head == "descr":
+            item = ('(descr "ESP32-H2-MINI-1U (Thread/BLE, U.FL/IPEX MHF1 external antenna). Pads = ESP32-H2-MINI-1 '
+                    '(datasheet v1.6, KiCad ESP32-C6-MINI-1 land pattern). Body 13.2 x 12.5 mm assumed aligned to the '
+                    'pin-side edge: VERIFY against the MINI-1U drawing and DXF. No antenna keep-out.")')
+        elif head == "tags":
+            item = '(tags "ESP32-H2 Thread BLE external antenna U.FL espressif 12.5*13.2mm")'
+        elif head == "property" and '"Value"' in item:
+            item = item.replace('"ESP32-C6-MINI-1"', '"ESP32-H2-MINI-1U"', 1)
+        keep.append("\t" + item + "\n")
+    x0, y0, x1, y1 = MINI1U_BODY
+    body = _rect(x0 - 0.25, y0 - 0.25, x1 + 0.25, y1 + 0.25, "F.CrtYd", 0.05)
+    body += _line(x0, y0, x1, y0, "F.Fab", 0.1) + _line(x1, y0, x1, y1, "F.Fab", 0.1)
+    body += _line(x1, y1, x0 + 1.0, y1, "F.Fab", 0.1) + _line(x0 + 1.0, y1, x0, y1 - 1.0, "F.Fab", 0.1)
+    body += _line(x0, y1 - 1.0, x0, y0, "F.Fab", 0.1)
+    body += _rect(x0 - 0.15, y0 - 0.15, x1 + 0.15, y1 + 0.15, "F.SilkS", 0.12)
+    body += (f'\t(fp_text user "U.FL: position per MINI-1U drawing (VERIFY)" (at 0 {_f(y0 + 0.9)} 0) '
+             f'(layer "Cmts.User") (effects (font (size 0.5 0.5) (thickness 0.08))))\n')
+    header_end = text.index("\n", text.index("(footprint ")) + 1
+    out = text[:header_end].replace('(footprint "ESP32-C6-MINI-1"', '(footprint "ESP32-H2-MINI-1U"', 1)
+    return out + "".join(keep) + body + ")\n"
+
+
 def sht4x_central_keepout() -> str:
     """Stock SHT4x DFN-4 pads, with the no-copper area reduced to the centre (under the sensor die) so tracks
     can reach every pad. The stock keepout wraps the pads and leaves only a 0.2 mm entry, which the
@@ -223,6 +284,7 @@ FOOTPRINTS = {
     "CardEdge_sensor_edge_v1_2x10_P0.8mm": card_fingers,
     "Samtec_HSEC8-110-01-S-D-EM2": hsec8_em2,
     "ESP32-H2-MINI-1": esp32_h2_mini1,
+    "ESP32-H2-MINI-1U": esp32_h2_mini1u,
 }
 
 

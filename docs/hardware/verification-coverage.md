@@ -22,7 +22,7 @@ and read the answer. A result is a model until a bench measurement replaces it (
 | C9 | Power distribution network impedance / decoupling | Decap too far from the ESP32 or the regulator | Placer's decap-distance term | **Gap** (no impedance number) |
 | C10 | Thermal | Charger (BQ25186) at full charge current, TPS2553 into a fault, SHT40 self-heating from board copper | Nothing | **Gap** |
 | C11 | Signal integrity | USB FS D+/D- impedance, I2C rise time with 4 branches + cards, SPI to slots | Nothing (all low speed) | Small gap: impedance and I2C rise time only |
-| C12 | RF / antenna / EMC | Copper or parts in the module antenna keepout, enclosure detuning, emissions | Keepout rule area in `gen_pcbs.py` | Gap, mostly bench / chamber |
+| C12 | RF / antenna / EMC | External antenna choice and mount (TL-SN-002 uses the U.FL MINI-1U since 2026-12-19, HD-023), enclosure detuning, emissions | Nothing on TL-SN-002 (no PCB antenna, so no keep-out) | Gap, mostly bench / chamber |
 | C13 | Sensor physics | Magnet distance for the TMAG5273 contact, PIR field of view, humidity response | Twin L1 behavioural models | Partial: no physical field model |
 | C14 | Firmware on real silicon | ESP-IDF driver timing, RMT/I2C peripheral quirks, deep-sleep wake | ESP32-H2 build in CI (compiles only) | **Gap**: no ESP32-H2 emulator exists |
 | C15 | Thread network behaviour | Partitions, parent switching, sleepy polling | Simulated datagram transport | Gap; OTNS harness is open item P1 in `open-decisions.md` |
@@ -134,12 +134,12 @@ Every tool from sections 2–5 was re-run on the self-contained node after its f
 | C4 analog | ngspice/arithmetic: B10 USB priority 3.36–4.06 V (1 % resistors), always below a 4.4 V drooping USB. B11 USB unplug during an 18 dBm burst: VSYS dips ≤ 0.12 V and never below the cells. B12 PIR rail from an expander pin: 8.6–10.3 mA peak, at 2.7 V in 2.3–3.8 ms. B6 lamps 0.43–1.95 mA. B7 tamper alarm about 62 ms | `results/spice.md` |
 | C5 static energy | `power_budget_sn2.py`: 31.0 µA asleep (HWR-009 < 40 µA). About 8 years deep-sleep design and about 2.5 years Thread light sleep on 2 × L91. Low-battery threshold 2.2 V from the −40 °C pulse case | `results/power-budget-sn2.md` |
 | C6 dynamic power | B11 above; TPS63900 template reused (HD-036) | `results/spice.md` |
-| C7 layout | DRC 0 errors, schematic parity. Warnings within budget: module antenna silk on the edge, the template pin-1 mark, holder '+' text. `layout_rules.py`: template distances, ≥ 2 thermal-pad vias, lamp strip on the left edge, SHT40 on the tongue, Hall on the right edge, all 18 labels | `results/kicad-check.md` |
-| C8 IR drop | kisi, cells at 2.2 V with TX: VSYS 55 mV, VBAT 24 mV, cells to the P-FET 24 mV (about 110 mV cells to regulator input, inside the 2.2 V margin). USB with all lamps lit: all rails ≤ 25 mV | `results/pi-tl-sn-002.md` |
-| C10 thermal | kisi steady state (radio modelled as continuous 0.5 W, an overstatement): board max 44 °C at 25 °C ambient. **SHT40 on the tongue: +2.3 K (battery case), +2.1 K (USB case)**; real bursts give far less (HD-047 bench) | `results/pi-tl-sn-002.md` |
+| C7 layout | DRC 0 errors, schematic parity. Warnings within budget: the template pin-1 mark (1 on the 2026-12-19 layout). `layout_rules.py`: template distances, ≥ 2 thermal-pad vias, lamp strip on the left edge, SHT40 on the tongue, Hall on the right edge, all 18 labels | `results/kicad-check.md` |
+| C8 IR drop | kisi, cells at 2.2 V with TX (2026-12-19 layout): VSYS 39 mV, VBAT 28 mV, cells to the P-FET 25 mV (about 90 mV cells to regulator input, inside the 2.2 V margin). USB with all lamps lit: all rails ≤ 22 mV | `results/pi-tl-sn-002.md` |
+| C10 thermal | kisi steady state (radio modelled as continuous 0.5 W, an overstatement): board max 44 °C at 25 °C ambient. **SHT40 on the tongue: +2.3 K (battery and USB cases)**; real bursts give far less (HD-047 bench) | `results/pi-tl-sn-002.md` |
 | C13 sensor physics | magpylib: TMAG5273A2 on the board edge behind a 1.5 mm wall. A 10 × 3 mm N35 disc or a 20 × 5 × 3 mm N35 block closes the door at up to about 6 mm gap with no clipping at ±133 mT; only a 10 × 3 N52 touching the housing clips | `results/magnet.md` |
 | C14 silicon | ESP32-H2 build (TL-SN-002 default and TL-SN-001) in CI only. Deep-sleep entry is not wired yet | CI |
-| C17 manufacturability | `jlc_sourcing.py`: every TL-SN-002 part is JLCPCB-assembled (SMT plus JLCPCB through-hole for the AA holder and PIR). The module is the owner-approved global-sourcing exception (HD-023). `not-assembled.csv` lists only the four DNP bench footprints | `fab/TL-SN-002/` |
+| C17 manufacturability | `jlc_sourcing.py`: every TL-SN-002 part is JLCPCB-assembled (SMT plus JLCPCB through-hole for the AA holder and PIR), the U.FL module included; its 2.4 GHz antenna is bought separately and plugged in by hand (HD-023). `not-assembled.csv` lists only the DNP bench footprints. The 2026-12-19 refresh fails on stock (HD-023) | `fab/TL-SN-002/` |
 
 **Not run on TL-SN-002, and why:**
 - **KiPI:** GUI-only.

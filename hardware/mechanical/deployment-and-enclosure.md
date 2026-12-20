@@ -13,9 +13,14 @@ printed test fit.
 
 
 > **2026-11-21, ADR 0019:** new nodes are **TL-SN-002**, one self-contained 96 × 66 mm board with no cards:
-> - **Physical layout:** 2 × AA holder on the board (bottom right), ESP32-H2 antenna at the top edge, PIR under
+> - **Physical layout:** 2 × AA holder on the board (bottom right), ESP32-H2 module near the top edge, PIR under
 >   a lid lens window (top right), SHT40 on a slotted tongue at the right edge, Hall sensor on the right edge,
 >   lamp strip on the left edge, USB-C on the bottom edge, four M2.5 corner holes.
+> - **External antenna (2026-12-19, HD-023):** U1 is now the ESP32-H2-MINI-1U, with a U.FL connector at its
+>   top end and no PCB antenna. A hand-fitted 2.4 GHz antenna on a short cable plugs in there. **Open item:**
+>   the housing needs an antenna mount or exit (internal stick-on antenna against a wall, or a bulkhead
+>   connector through it); `housing.py` doesn't model either yet. H-03 now applies to wherever the antenna
+>   element sits; the housing still keeps the 15 mm screw-free zone over the module end.
 > - **What carries over and what doesn't:** everything below about card placement now applies to where the
 >   board itself sits. The card guides (H-02) and board changes B-01/B-03 are no longer needed. The housing,
 >   material, tamper, venting and outdoor points all still apply.
